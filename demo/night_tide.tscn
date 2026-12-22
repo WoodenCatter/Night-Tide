@@ -1,0 +1,29 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://demo/night_tide.gd" id="1"]
+[ext_resource type="Script" path="res://island/relief.gd" id="2"]
+[ext_resource type="Script" path="res://island/props.gd" id="3"]
+
+[node name="Twinfin" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Relief" type="Node3D" parent="."]
+script = ExtResource("2")
+
+[node name="Props" type="Node3D" parent="."]
+script = ExtResource("3")
+
+[node name="Walker" type="CharacterBody3D" parent="."]
+
+[node name="Eyes" type="Camera3D" parent="Walker"]
+position = Vector3(0, 1.62, 0)
+fov = 62.0
+near = 0.05
+current = true
+
+[node name="Overview" type="Camera3D" parent="."]
+fov = 48.0
+
+[node name="Overlay" type="CanvasLayer" parent="."]
+
+

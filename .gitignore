@@ -1,0 +1,65 @@
+# Godot 4 导入缓存与本地导出配置。保留 .uid、.import 和 .gdignore。
+.godot/
+/android/
+/export_credentials.cfg
+/.godot_exported/
+/build/
+/exports/
+/*.pck
+/*.exe
+/*.app/
+*.tmp
+*.blend[0-9]*
+
+# 本地环境和编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.log
+*.save
+
+# Godot 回归测试和录屏使用的隔离用户目录
+/workshop/appdata/
+/workshop/local/
+/workshop/*-appdata/
+/workshop/testdata/
+/workshop/qa*/
+/workshop/independent*/
+/workshop/shots*/
+
+# 保留 workshop 的 GDScript、Blender 生成脚本和运行时使用的 art 资源
+/workshop/*.avi
+/workshop/*.jpg
+/workshop/*.png
+/workshop/*.wav
+/workshop/intro.txt
+/workshop/Twinfin.blend
+
+# 内部设计稿、剧情剧透、迭代记录和历史演示
+/docs/0[0-9]-*.md
+/docs/09-鱼种数值.csv
+/docs/10-生态开发进度.md
+/docs/cabin-plan.html
+/docs/twinfin.html
+/docs/*-v0*.mp4
+
+# 由 workshop/catalog_checks.gd 按当前游戏数据导出
+/docs/11-实机海洋生物表.md
+
+# 回归测试会批量输出截图。README 引用的新截图需在此放行。
+/docs/island-*.png
+/docs/twinfin-view*.png
+/docs/demo-*.png
+!/docs/demo-gull-fish-6.png
+!/docs/demo-web-branch.png
+!/docs/demo-l-shape.png
+!/docs/demo-decor-home.png
+!/docs/demo-helm.png
+!/docs/demo-pulse-shot.png

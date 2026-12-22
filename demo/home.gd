@@ -1,0 +1,1283 @@
+extends Node3D
+
+const LOT:=Rect2(-23.5,-15.,35.,30.)
+const NAMES:=["居住舱","床","储藏箱","落地灯","小烤炉","观赏鱼缸","制饵机","木椅","圆桌","灯果盆栽","渔获展架","岸防炮台"]
+const PRICES:=[42,9,4,5,8,16,13,4,6,3,10,18]
+const SIZE:=[Vector2(4,4),Vector2(1.15,2),Vector2(1.15,.7),Vector2(.4,.4),Vector2(.84,.72),Vector2(1.46,.69),Vector2(.86,.67),Vector2(.76,.8),Vector2(1.,1.),Vector2(.86,.86),Vector2(1.46,.54),Vector2(1.12,1.12)]
+const HEIGHT:=[3.36,.75,.77,1.8,.91,1.46,.96,.92,.81,1.44,2.15,1.54]
+const Furnishings=preload("res://demo/furnishings.gd")
+const FINISHES=Furnishings.FINISHES
+const CHAIR:=7
+const TABLE:=8
+const RACK:=10
+const TURRET:=11
+var table_id:=-1
+var designs=Furnishings.new()
+var finish:=0
+var flooring:=ShaderMaterial.new()
+var contact:=ShaderMaterial.new()
+var shade:=StandardMaterial3D.new()
+const CREAM:="f4ead2"
+const INK:="334859"
+const WOOD:="b86943"
+const GOLD:="fbb144"
+const MINT:="48d8c4"
+var g
+const TOOLS:=["墙","门","窗","联通","修补套件"]
+const REPAIR:=4
+var tool:=-1
+var outline:Node3D
+var mark_mat:=StandardMaterial3D.new()
+var tracing:=Node3D.new()
+var wash:=StandardMaterial3D.new()
+var salvage:=Node3D.new()
+var chosen:=-1
+var held:=-1
+var turn:=0
+var preview:Node3D
+var ghost_mat:=StandardMaterial3D.new()
+var aim:=Vector2.ZERO
+var why:=""
+var objects:={}
+var tank_fish:=[]
+var tank=preload("res://demo/aquarium.gd").new()
+var candidate:=[]
+var undo_info:={}
+const AUTO_CLOSE:=4.0
+var doors:=[]
+var snapped_room:=false
+var moving_ids:={}
+var moving_rooms:=0
+var auto_open:=false
+var grab_origin:=Vector2.ZERO
+var anchored:=false
+
+func setup(game) -> void:
+	g=game
+	add_child(salvage)
+	mark_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	outline=Node3D.new()
+	add_child(outline)
+	outline.hide()
+	outline.add_child(tracing)
+	wash.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	wash.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	wash.albedo_color=Color("4ae4c128")
+	for x in [-1.,1.]:
+		for y in [-1.,1.]:
+			for vertical in [true,false]:
+				var line=box(outline,Vector3(x*(.49 if vertical else .429),y*(.425 if vertical else .49),0),Vector3(.009,.14,.012) if vertical else Vector3(.13,.011,.012),MINT)
+				line.material_override=mark_mat
+				line.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flooring.shader=preload("res://demo/oak.gdshader")
+	contact.shader=preload("res://demo/contact.gdshader")
+	shade.emission_enabled=true
+	shade.emission=Color("ffdf9d")
+	shade.emission_energy_multiplier=1.5
+	shade.albedo_color=Color("ffe5a1")
+	reconcile(g.s.homes,true)
+	ghost_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	ghost_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	ghost_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	render_all()
+
+func first(k:int):
+	for item in g.s.homes:
+		if item.k==k:return item
+	return null
+
+func find_id(id:int):
+	for item in g.s.homes:
+		if item.id==id:return item
+	return null
+
+func rect(item:Dictionary) -> Rect2:
+	var d:Vector2=SIZE[item.k]
+	if item.r%2:d=Vector2(d.y,d.x)
+	return Rect2(item.p-d*.5,d)
+
+# Only full edges join buildings. Include furniture spanning an open seam once.
+func building(root:Dictionary)->Dictionary:
+	var members:={root.id:true}
+	var queue:=[root]
+	while not queue.is_empty():
+		var room=queue.pop_back()
+		for i in 4:
+			var other=neighbor(room,i,g.s.homes)
+			if other and not members.has(other.id):
+				members[other.id]=true
+				queue.append(other)
+		var floor_area:=rect(room)
+		for item in g.s.homes:
+			if item.k!=0 and floor_area.has_point(item.p):members[item.id]=true
+	return members
+
+func door_clear(center:Vector2,plan:Array)->bool:
+	var space:=Rect2(center-Vector2(.69,.69),Vector2(1.38,1.38))
+	for it in plan:
+		if it.k!=0 and space.intersects(rect(it)):return false
+	return true
+
+func pieces(k:int,point:Vector2,rot:int,move:int) -> Array:
+	var plan:Array=g.s.homes.duplicate(true)
+	if move<0:
+		plan.append({"k":k,"p":point,"r":rot,"id":g.s.next,"stored":[],"walls":[1,2,0,2],"scratched":false})
+	else:
+		var old=find_id(move)
+		var members:Dictionary=building(old) if k==0 else {move:true}
+		for it in plan:
+			if not members.has(it.id):continue
+			var shift:Vector2=it.p-old.p
+			it.p=point+shift.rotated((old.r-rot)*PI*.5).snapped(Vector2(.01,.01))
+			it.r=posmod(it.r+rot-old.r,4)
+	if k==0:
+		reconcile(plan)
+		if move<0:ensure_entrance(plan)
+	return plan
+
+# Check the new cabin's own connected area, never an unrelated house's door.
+func ensure_entrance(plan:Array):
+	var fresh=plan.back()
+	var queue:=[fresh]
+	var visited:={}
+	while not queue.is_empty():
+		var room=queue.pop_back()
+		if visited.has(room.id):continue
+		visited[room.id]=true
+		for i in 4:
+			if wall_at(room,i,plan) not in [1,3]:continue
+			var other=neighbor(room,i,plan)
+			if not other:return
+			queue.append(other)
+	for i in [2,1,3]:
+		if not neighbor(fresh,i,plan) and door_clear(fresh.p+side(fresh,i)*2.,plan):
+			fresh.walls[i]=1
+			return
+
+func side(room:Dictionary,index:int) -> Vector2:
+	return Vector2.DOWN.rotated(-PI*.5*(room.r+index)).round()
+
+func neighbor(room:Dictionary,index:int,plan:Array):
+	for other in plan:
+		if other.k==0 and other.id!=room.id and other.p==room.p+side(room,index)*4.:return other
+	return null
+
+# Lower serial owns the partition. Outer faces stay with the room.
+func reconcile(plan:Array,legacy:=false):
+	for room in plan:
+		if room.k!=0:continue
+		var links:={}
+		var opened:Dictionary=room.get("opened",{}).duplicate()
+		for key in opened.keys():
+			if key.begins_with("pair"):opened.erase(key)
+		for i in 4:
+			var other=neighbor(room,i,plan)
+			if other==null or other.id<room.id:continue
+			var style:int=room.walls[i] if legacy and not room.has("links") else 1
+			# Existing partitions are never rewritten when moving a building.
+			if not legacy and not room.get("links",{}).has(other.id) and not door_clear(room.p+side(room,i)*2.,plan):
+				style=3
+			links[other.id]=room.get("links",{}).get(other.id,style)
+			var key:="pair%d"%other.id
+			if room.get("opened",{}).get(key,false):opened[key]=true
+		room.links=links
+		room.opened=opened
+
+
+func wall_at(room:Dictionary,index:int,plan:Array) -> int:
+	var near=neighbor(room,index,plan)
+	if near==null:return room.walls[index]
+	var owner=room if room.id<near.id else near
+	return owner.get("links",{}).get(maxi(near.id,room.id),1)
+
+func validate(plan:Array,changed:int,player:Vector2) -> String:
+	var doors:=0
+	var rooms:=0
+	for a in plan:
+		var ar:=rect(a)
+		if not LOT.encloses(ar):return "越过住宅区边界 · 整个物件都要在白框内"
+		if a.k==0:
+			rooms+=1
+			for i in 4:
+				var near=neighbor(a,i,plan)
+				if near and a.get("claw",-1)==i and not g.s.taught:return "先到舱外查看爪印，再扩建这一侧"
+				if near==null and wall_at(a,i,plan) in [1,3]:doors+=1
+		elif (a.id==changed or moving_ids.has(a.id)) and ar.grow(.29).has_point(player):return "往后退一点，给自己留出空间"
+		if a.k==0 and (a.id==changed or moving_ids.has(a.id)) and ar.grow(.3).has_point(player):
+			return "请站在舱外确认位置"
+		var covered:=0.
+		for b in plan:
+			if a.id==b.id:continue
+			var br:=rect(b)
+			if (a.k==0)==(b.k==0):
+				if ar.intersects(br):return "与%s重叠"%NAMES[a.k if b.id==changed else b.k]
+				if a.k==0 and ar.grow(.75).intersects(br):
+					var diff:Vector2=(a.p-b.p).abs()
+					# Diagonal neighbours meet only at a grid corner in L and square layouts.
+					if diff not in [Vector2(4,0),Vector2(0,4),Vector2(4,4)]:return "对齐舱体或留出走道"
+			elif b.k==0:
+				if br.intersects(ar):covered+=br.intersection(ar).get_area()
+				for j in 4:
+					if wall_at(b,j,plan)==3:continue
+					var axis:=side(b,j)
+					var center:Vector2=b.p+axis*2.
+					var half:=axis.abs()*.14+axis.orthogonal().abs()*2.
+					if ar.intersects(Rect2(center-half,half*2.)):return "家具碰到舱壁，请先挪开"
+					if wall_at(b,j,plan)!=1:continue
+					var door:Vector2=b.p+side(b,j)*2.
+					if ar.intersects(Rect2(door-Vector2(.69,.69),Vector2(1.38,1.38))):return "请让开门口"
+		if covered>.001 and covered+.001<ar.get_area():return "不能跨过舱体外缘"
+		if a.k==TURRET and covered>.001:return "炮台需要放在舱外"
+		if a.k==1 and covered<.001:return "床需要放在居住舱内"
+	if rooms>0 and doors==0:return "至少保留一个外门"
+	# Every room must have a route to the outside, including after a move.
+	var reached:={}
+	var again:=true
+	while again:
+		again=false
+		for room in plan:
+			if room.k!=0 or reached.has(room.id):continue
+			for i in 4:
+				if wall_at(room,i,plan) not in [1,3]:continue
+				var other=neighbor(room,i,plan)
+				if not other or reached.has(other.id):
+					reached[room.id]=true
+					again=true
+					break
+	if reached.size()<rooms:return "有房间没有出口 · 旋转舱门或打通隔墙"
+	return ""
+
+func select_target():
+	var item=focus()
+	if not item:
+		g.note("瞄准家具或舱壁选择   ·   Z 打印目录")
+	else:
+		begin(item.k,item.id)
+		g.tone(584,.08)
+
+func begin(k:int,id:=-1) -> void:
+	cancel()
+	if id<0 and g.s.kit[k]<1:return
+	chosen=k
+	held=id
+	turn=int(find_id(id).r) if id>=0 else 0
+	if k==0 and id<0 and not first(0) and g.day()==1:
+		# Show the entry facing the player when placing the first cabin.
+		turn=posmod(roundi(g.eyes.rotation.y/(PI*.5)),4)
+	finish=find_id(id).get("finish",0) if id>=0 else 0
+	preview=Node3D.new()
+	add_child(preview)
+	g.message_timer=0.
+	if k==0:
+		if held<0:
+			room_preview(Vector2.ZERO,0,[0])
+		else:
+			var root=find_id(held)
+			moving_ids=building(root)
+			grab_origin=project_ground()
+			anchored=true
+			for it in g.s.homes:
+				if not moving_ids.has(it.id):continue
+				var offset:Vector2=(it.p-root.p).rotated(root.r*PI*.5)
+				if it.k==0:
+					moving_rooms+=1
+					var entries:=[]
+					for face in 4:
+						if not neighbor(it,face,g.s.homes) and it.walls[face]==1:entries.append(face)
+					room_preview(offset,it.r-root.r,entries)
+				else:
+					var d:Vector2=SIZE[it.k]
+					var height:float=HEIGHT[it.k]
+					var silhouette=box(preview,Vector3(offset.x,height*.5,offset.y),Vector3(d.x,height,d.y),CREAM)
+					silhouette.rotation.y=(it.r-root.r)*PI*.5
+					silhouette.material_override=ghost_mat
+					silhouette.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	else:
+		build_preview()
+		if held>=0:
+			objects[id].hide()
+			grab_origin=project_ground()
+			anchored=true
+	update_ghost()
+
+func room_preview(offset:Vector2,rotation:int,entries:Array):
+	var part:=Node3D.new()
+	preview.add_child(part)
+	part.position=Vector3(offset.x,0.,offset.y)
+	part.rotation.y=rotation*PI*.5
+	var main=box(part,Vector3(0,1.68,0),Vector3(3.97,3.36,3.97),CREAM)
+	main.material_override=ghost_mat
+	main.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if held>=0:
+		for side_x in [-1,1]:
+			for side_z in [-1,1]:
+				var corner=box(part,Vector3(1.98*side_x,1.68,1.98*side_z),Vector3(.057,3.38,.057),CREAM)
+				corner.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for face in entries:
+		var frame:=Node3D.new()
+		part.add_child(frame)
+		frame.rotation.y=face*PI*.5
+		for sign_x in [-1,1]:
+			box(frame,Vector3(.74*sign_x,1.34,2.02),Vector3(.07,2.68,.06),GOLD)
+		box(frame,Vector3(0,2.68,2.02),Vector3(1.55,.09,.06),GOLD)
+		box(frame,Vector3(0,.04,2.12),Vector3(1.5,.08,.23),GOLD)
+
+func confirming_finish()->bool:
+	if not anchored or held<0:return false
+	var original=find_id(held)
+	return original and original.r==turn and original.get("finish",0)!=finish
+
+func cycle_finish():
+	if chosen<=0:return
+	finish=(finish+1)%FINISHES.size()
+	for child in preview.get_children():
+		preview.remove_child(child)
+		child.queue_free()
+	build_preview()
+	update_ghost()
+	g.tone(522.+finish*65.,.055)
+
+func build_preview():
+	var d:Vector2=SIZE[chosen]
+	var draft={"k":chosen,"stored":[]} if held<0 else find_id(held).duplicate()
+	draft.finish=finish
+	furniture(preview,draft,true)
+	for child in preview.get_children():
+		if child is GeometryInstance3D:child.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for sign_x in [-1,1]:
+		for sign_z in [-1,1]:
+			for shape in [Vector2(.19,.025),Vector2(.025,.19)]:
+				var corner:=Vector3((d.x+.08-shape.x)*sign_x*.5,.045,(d.y+.08-shape.y)*sign_z*.5)
+				box(preview,corner,Vector3(shape.x,.06,shape.y),MINT).material_override=ghost_mat
+	# Front edge of the footprint, visible even when looking down.
+	box(preview,Vector3(0,.048,d.y*.5+.042),Vector3(.18,.04,.055),GOLD)
+
+func original_marker(enabled:bool):
+	# Keep the reserved footprint visible when the preview moves away.
+	var original=objects[held]
+	original.visible=not enabled or not anchored
+	for child in original.get_children():
+		if child is MeshInstance3D:child.transparency=.67 if enabled else 0.
+		elif child is Node3D:child.visible=not enabled
+
+func cancel() -> void:
+	tool=-1
+	moving_rooms=0
+	moving_ids.clear()
+	auto_open=false
+	outline.hide()
+	if is_instance_valid(preview):
+		preview.hide()
+		preview.queue_free()
+	preview=null
+	if held>=0 and chosen>0 and objects.has(held):original_marker(false)
+	anchored=false
+	table_id=-1
+	snapped_room=false
+	chosen=-1
+	held=-1
+
+func project_ground() -> Vector2:
+	var d:Vector3=-g.eyes.global_basis.z
+	var center:Vector3=g.eyes.global_position
+	var len_max:=8. if chosen==0 else 4.8
+	var t:=clampf((center.y-4.)/maxf(-d.y,.01),.5,len_max)
+	return Vector2(center.x+d.x*t,center.z+d.z*t)
+
+# Each rotation defines both a seat location and its direction towards the table.
+func chair_position(table,rotation:int)->Vector2:
+	return table.p-Vector2.DOWN.rotated(-rotation*PI*.5).round()
+
+func align_chair(cycle:=false):
+	if chosen!=CHAIR:return
+	if table_id>=0 and not cycle:
+		table_id=-1
+		update_ghost()
+		return
+	var table=find_id(table_id)
+	var best:=2.25
+	if not table:
+		for item in g.s.homes:
+			if item.k!=TABLE:continue
+			var distance:float=item.p.distance_to(aim)
+			if distance<best:
+				table=item
+				best=distance
+	if not table:
+		g.note("把椅子移到圆桌附近，再按 X 对齐")
+		return
+	var selected:=-1
+	var score:=INF
+	for j in 4:
+		var rotation:=(turn+j+1)%4
+		var p:=chair_position(table,rotation)
+		var plan:=pieces(CHAIR,p,rotation,held)
+		if validate(plan,held if held>=0 else g.s.next,g.xy())!="":continue
+		var distance:float=p.distance_to(aim)
+		if cycle or distance<score:
+			selected=rotation
+			score=distance
+			if cycle:break
+	if selected<0:
+		g.note("桌边没有空位，请让开一点或挪开家具")
+		return
+	if cycle and selected==turn:
+		g.note("其他三侧没有空位")
+		return
+	if anchored:
+		anchored=false
+		original_marker(true)
+	table_id=table.id
+	turn=selected
+	update_ghost()
+	g.tone(542.,.06)
+
+func update_ghost() -> void:
+	if tool>=0:
+		update_tool()
+		return
+	if chosen<0:return
+	aim=project_ground()
+	if anchored and aim.distance_to(grab_origin)>.22:
+		anchored=false
+		if chosen!=0:original_marker(true)
+	var snap:=.5 if chosen==0 else .1
+	aim=aim.snapped(Vector2(snap,snap))
+	if table_id>=0 and not find_id(table_id):table_id=-1
+	if table_id>=0:
+		aim=chair_position(find_id(table_id),turn)
+	elif anchored:
+		aim=find_id(held).p
+	elif chosen==1:
+		for room in g.s.homes:
+			if room.k==0 and rect(room).has_point(aim):
+				var extent:Vector2=Vector2(1.2,.8) if turn%2==0 else Vector2(.8,1.2)
+				var lo:Vector2=room.p-extent
+				var hi:Vector2=room.p+extent
+				for face in 4:
+					if wall_at(room,face,g.s.homes)==3:
+						var dir:=side(room,face)
+						lo+=dir.min(Vector2.ZERO)*2.
+						hi+=dir.max(Vector2.ZERO)*2.
+				aim=aim.clamp(lo,hi)
+				break
+	snapped_room=false
+	if chosen==0 and not anchored:
+		var best:=2.65
+		for room in g.s.homes:
+			if room.k!=0 or moving_ids.has(room.id):continue
+			for dir in [Vector2.UP,Vector2.DOWN,Vector2.LEFT,Vector2.RIGHT]:
+				var adj:Vector2=room.p+dir*4.
+				var dist:=adj.distance_to(aim)
+				if dist<best:
+					var footprint:=Rect2(adj-Vector2(2,2),Vector2(4,4))
+					if not LOT.encloses(footprint):continue
+					var occupied_slot:=false
+					for it in g.s.homes:
+						if it.k==0 and not moving_ids.has(it.id) and rect(it).intersects(footprint):
+							occupied_slot=true
+							break
+					if occupied_slot:continue
+					best=dist
+					snapped_room=true
+					preview.set_meta("snap",adj)
+		if snapped_room:aim=preview.get_meta("snap")
+	candidate=pieces(chosen,aim,turn,held)
+	auto_open=false
+	if chosen==0 and held<0 and snapped_room:
+		for i in 4:
+			if neighbor(candidate.back(),i,candidate) and wall_at(candidate.back(),i,candidate)==3:auto_open=true
+	if chosen>0:
+		for item in candidate:
+			if item.id==(held if held>=0 else g.s.next):item.finish=finish
+	why=validate(candidate,held if held>=0 else g.s.next,g.xy())
+	preview.position=Vector3(aim.x,4.05,aim.y)
+	preview.rotation.y=turn*PI*.5
+	var opacity:=.18 if moving_rooms>0 else (.53 if chosen>0 else .34)
+	ghost_mat.albedo_color=Color(.13,1.,.79,opacity) if why=="" else Color(1.,.17,.13,.23 if moving_rooms>0 else .43)
+	if chosen>0:
+		for child in preview.get_children():
+			if child is MeshInstance3D and child.material_override!=ghost_mat:child.material_overlay=null if why=="" else ghost_mat
+
+func remember():
+	var poses:={}
+	for it in g.s.homes:poses[it.id]=[it.p,it.r,it.walls.duplicate(),it.get("links",{}).duplicate(),it.get("opened",{}).duplicate(),it.get("finish",0)]
+	undo_info=poses
+
+func undo():
+	if undo_info.is_empty():
+		g.note("可撤销上一次移动、换色或改墙")
+		return
+	var plan:Array=g.s.homes.duplicate(true)
+	for it in plan:
+		if not undo_info.has(it.id):return
+		var a=undo_info[it.id]
+		if it.k==0 and it.p!=a[0] and rect(it).has_point(g.xy()):
+			g.note("请先走出舱门")
+			return
+		it.p=a[0]
+		it.r=a[1]
+		it.walls=a[2]
+		it.links=a[3]
+		it.opened=a[4]
+		if it.k>0:
+			it.finish=a[5]
+			if rect(it).grow(.29).has_point(g.xy()):
+				g.note("请先离开家具的原位置")
+				return
+		if it.k==0 and rect(it).grow(.3).has_point(g.xy()) and not rect(it).grow(-.3).has_point(g.xy()):
+			g.note("请先远离舱壁")
+			return
+	var err:=validate(plan,-1,g.xy())
+	if err!="":
+		g.note(err)
+		return
+	g.s.homes=plan
+	undo_info={}
+	render_all()
+	g.changed("已撤销上次编辑")
+
+func place(join:=false) -> void:
+	if chosen<0:return
+	update_ghost()
+	if join and chosen==0 and snapped_room:
+		var id:int=held if held>=0 else g.s.next
+		for room in candidate:
+			if room.id!=id:continue
+			for i in 4:
+				var other=neighbor(room,i,candidate)
+				if other and not moving_ids.has(other.id):
+					var owner=room if room.id<other.id else other
+					owner.links[maxi(room.id,other.id)]=3
+		why=validate(candidate,id,g.xy())
+	if why!="":
+		g.note(why)
+		return
+	var changed_finish:=confirming_finish()
+	if held<0:
+		if g.s.kit[chosen]<1:return
+		g.s.kit[chosen]-=1
+		g.s.next+=1
+		undo_info={}
+	else:remember()
+	g.s.homes=candidate
+	var text:String="已连接 · Z 可调整共享墙" if snapped_room else NAMES[chosen]+"已就位"
+	if auto_open:text="家具靠近门口，已自动联通"
+	if moving_rooms>0:text="已移动 %d 间舱及舱内家具"%moving_rooms
+	if changed_finish:text=NAMES[chosen]+"已换成"+FINISHES[finish]
+	if join:text="已联通相邻居住舱"
+	var repeat:bool=held<0 and g.s.kit[chosen]>0
+	if not repeat:cancel()
+	render_all()
+	if repeat:
+		table_id=-1
+		update_ghost()
+	g.changed(text)
+
+func pack(id:int):
+	var it=find_id(id)
+	if it==null:return
+	if it.k==TURRET and it.get("dents",0)>0:
+		g.note("先用修补套件修复炮台，或直接移动")
+		return
+	if it.stored.size()>0:
+		g.note("先取出里面的鱼，或直接移动")
+		return
+	if it.k==0:
+		if rect(it).grow(.3).has_point(g.xy()):
+			g.note("请先走出舱门")
+			return
+		for child in g.s.homes:
+			if child.k!=0 and rect(it).intersects(rect(child)):
+				g.note("先收回舱内家具，或直接整舱移动")
+				return
+		if it.scratched or it.has("claw") and not g.s.taught:
+			g.note("请先查看爪印并修补外墙")
+			return
+	var plan:Array=g.s.homes.duplicate(true)
+	plan.erase(it)
+	reconcile(plan)
+	var err:=validate(plan,-1,g.xy())
+	if err!="":
+		g.note(err)
+		return
+	if held==id:cancel()
+	g.s.kit[it.k]+=1
+	g.s.homes=plan
+	undo_info={}
+	render_all()
+	g.changed("已收回 "+NAMES[it.k])
+
+func change_wall(id:int,index:int,style:int) -> void:
+	var plan:Array=g.s.homes.duplicate(true)
+	for room in plan:
+		if room.id!=id:continue
+		var normal:=side(room,index)
+		var offset:Vector2=g.xy()-room.p
+		if style!=3 and absf(offset.dot(normal)-2.)<.43 and absf(offset.dot(normal.orthogonal()))<2.34:
+			g.note("请离开门框后再改墙")
+			return
+		var other=neighbor(room,index,plan)
+		if other==null and style==3:
+			g.note("联通需要两间相邻的居住舱")
+			return
+		if style==wall_at(room,index,plan):
+			g.note("这面已经是"+TOOLS[style])
+			return
+		if other:
+			var owner=room if room.id<other.id else other
+			var key:=maxi(room.id,other.id)
+			owner.links[key]=style
+			owner.opened.erase("pair%d"%key)
+		else:
+			room.walls[index]=style
+			room.opened.erase("outer%d"%index)
+	var err:=validate(plan,-1,g.xy())
+	if err!="":
+		g.note(err)
+		return
+	remember()
+	g.s.homes=plan
+	render_all()
+	g.changed("已更新舱壁")
+
+func focus(generous:=false):
+	var a:Vector3=g.eyes.global_position
+	var ray:=PhysicsRayQueryParameters3D.create(a,a-g.eyes.global_basis.z*5.,3,[g.body.get_rid()])
+	var hit:=get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit and hit.collider.has_meta("serial"):
+		return find_id(hit.collider.get_meta("serial"))
+	# Only widen a near miss against bare ground. Walls and other furniture
+	# keep priority, and the printer always uses the exact center ray.
+	if generous and (not hit or hit.normal.y>.85) and g.eyes.global_basis.z.y>.08:
+		for axis in [g.eyes.global_basis.x,g.eyes.global_basis.y]:
+			for side in [-.036,.036]:
+				ray.to=a+(-g.eyes.global_basis.z+axis*side)*3.2
+				var edge:=get_world_3d().direct_space_state.intersect_ray(ray)
+				if edge and edge.collider.has_meta("serial"):
+					var near=find_id(edge.collider.get_meta("serial"))
+					if near and near.k in [1,CHAIR]:return near
+	if hit and absf(hit.position.y-4.)<.12:
+		for item in g.s.homes:
+			if item.k==0 and rect(item).has_point(Vector2(hit.position.x,hit.position.z)):return item
+	return null
+
+
+func box(parent,p:Vector3,size:Vector3,color:String,solid:=false):
+	var node=g.decor.box(parent,p,size,color)
+	if solid:
+		var proxy:=CollisionShape3D.new()
+		var shape:=BoxShape3D.new()
+		shape.size=size
+		proxy.shape=shape
+		proxy.position=p
+		parent.add_child(proxy)
+	return node
+
+func light(parent,p:Vector3,tone:String,power:float):
+	var bulb:=OmniLight3D.new()
+	bulb.position=p
+	bulb.light_color=Color(tone)
+	bulb.light_energy=power
+	bulb.omni_range=3.95
+	parent.add_child(bulb)
+
+func solid_node(parent,id:int):
+	var root:=StaticBody3D.new()
+	root.collision_layer=3
+	root.set_meta("serial",id)
+	parent.add_child(root)
+	return root
+
+func cabin(node,it):
+	box(node,Vector3(0,.005,0),Vector3(4.,.06,4.),"b57850").material_override=flooring
+	box(node,Vector3(0,3.22,0),Vector3(3.99,.22,3.99),CREAM,true)
+	box(node,Vector3(0,3.37,0),Vector3(3.76,.1,3.76),INK)
+	box(node,Vector3(0,3.09,0),Vector3(1.4,.06,.46),GOLD)
+	light(node,Vector3(0,2.25,0),"ffad62",1.74)
+	for i in 4:
+		var other=neighbor(it,i,g.s.homes)
+		if other and other.id<it.id:continue
+		var style:int=wall_at(it,i,g.s.homes)
+		if style==3:continue
+		var wall=solid_node(node,it.id)
+		wall.name="Wall%d"%i
+		wall.set_meta("face",i)
+		wall.rotation.y=i*PI*.5
+		if other:wall.position=wall.basis.z*.06
+		box(wall,Vector3(0,3.022,1.868),Vector3(4.,.139,.055),INK)
+		box(wall,Vector3(0,2.937,1.867),Vector3(4.,.032,.046),WOOD)
+		for s in [-1.,1.]:
+			var width:=1.23 if style==1 else 2.
+			var offset:float=s*(2.-width*.5)
+			box(wall,Vector3(offset,.108,1.863),Vector3(width,.157,.051),"824631")
+			box(wall,Vector3(offset,.204,1.86),Vector3(width,.037,.057),WOOD)
+			box(wall,Vector3(s*1.832,1.566,1.868),Vector3(.098,2.727,.046),"bc805f")
+		var cut:float=[0.,1.48,3.32][style]
+		for sign_x in [-1,1]:
+			var w:float=(4.-cut)*.5
+			var x:float=(2.-w*.5)*sign_x
+			box(wall,Vector3(x,1.55,1.94),Vector3(w,3.16,.118),CREAM,true)
+			box(wall,Vector3(x,.78,2.005),Vector3(w,.092,.018),GOLD)
+			box(wall,Vector3(1.87*sign_x,1.56,2.008),Vector3(.086,3.12,.022),INK)
+			if cut:
+				box(wall,Vector3(sign_x*cut*.5,1.52,1.94),Vector3(.074,3.,.17),INK)
+		if cut:
+			box(wall,Vector3(0,2.94,1.94),Vector3(cut,.43,.13),CREAM,true)
+			box(wall,Vector3(0,2.72,1.94),Vector3(cut,.09,.16),INK)
+		if style==2:
+			wall.set_meta("window",true)
+			box(wall,Vector3(0,.33,1.94),Vector3(cut,.66,.15),CREAM,true)
+			box(wall,Vector3(0,.67,1.94),Vector3(cut,.095,.19),INK)
+			var pane=box(wall,Vector3(0,1.68,1.94),Vector3(cut,2.,.025),INK,true)
+			var mat:=StandardMaterial3D.new()
+			mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.albedo_color=Color(.5,.88,.97,.105)
+			mat.roughness=.16
+			pane.material_override=mat
+		if style==1:
+			slider(wall,it,i,other)
+			box(wall,Vector3(0,2.89,2.02),Vector3(.82,.08,.025),MINT)
+		if (it.scratched and it.get("wear",{}).get(i,1 if not it.has("wear") else 0)>0) or (it.get("claw",-1)==i and not g.s.taught):
+			scuff(node,i)
+
+# Only add cosmetic marks. Rebuilding the collision bodies during a raid
+# would momentarily remove cover and reset turret tracking.
+func scuff(node:Node3D,i:int):
+	var wall:=node.get_node_or_null("Wall%d"%i)
+	if not wall or wall.has_meta("scuffed"):return
+	wall.set_meta("scuffed",true)
+	var center:=scratch_point(wall)
+	for k in 3:
+		var length:float=[.56,.71,.49][k]
+		for layer in 2:
+			var strip:=SurfaceTool.new()
+			strip.begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+			for j in 13:
+				var t:=j/12.
+				var x:float=(k-1)*.122+.21*t-.135+.033*sin(t*PI)+sin(j*3.1+k)*.004
+				var y:float=(t-.5)*length+.025*(k-1)
+				var width:float=(.026 if layer==0 else .016)*pow(sin(PI*t),.64)
+				for side_x in [1.,-1.]:
+					strip.set_normal(Vector3.BACK)
+					strip.add_vertex(center+Vector3(x+width*side_x,y,layer*.002))
+			var scratch:=MeshInstance3D.new()
+			scratch.mesh=strip.commit()
+			var mat:=StandardMaterial3D.new()
+			mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+			mat.albedo_color=Color("db9963" if layer==0 else "532f2c")
+			scratch.material_override=mat
+			scratch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			wall.add_child(scratch)
+
+func scratch_point(wall)->Vector3:
+	if wall.get_meta("window",false):return Vector3(.77,.37,2.024)
+	return Vector3(1.19,1.42,2.015)
+
+func furniture(n,it,ghost:=false):
+	var d:Vector2=SIZE[it.k]
+	var h:float=HEIGHT[it.k]
+	if not ghost:
+		var proxy:=CollisionShape3D.new()
+		var shape:=BoxShape3D.new()
+		shape.size=Vector3(d.x,h,d.y)
+		proxy.shape=shape
+		proxy.position.y=h*.5
+		n.add_child(proxy)
+		var shadow:=MeshInstance3D.new()
+		var plane:=PlaneMesh.new()
+		plane.size=d*1.32+Vector2(.145,.145)
+		shadow.mesh=plane
+		shadow.material_override=contact
+		shadow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shadow.position.y=.023
+		n.add_child(shadow)
+	if it.k==TURRET:
+		preload("res://demo/sentry.gd").build(n,it)
+		return
+	if it.k==5:
+		tank.build(self,n,it,ghost)
+		return
+	var lit:bool=it.get("lit",true)
+	var model:=MeshInstance3D.new()
+	model.mesh=designs.model(it.k,it.get("finish",0),lit)
+	n.add_child(model)
+	match it.k:
+		2:
+			# A row of five indicators shows how much room remains at a glance.
+			for j in 5:
+				var full:bool=it.stored.size()>j*6
+				box(n,Vector3((j-2)*.061,.211,.338),Vector3(.045,.029,.012),MINT if full else INK)
+		3:
+			if lit and not ghost:
+				var shade_mesh:=CylinderMesh.new()
+				shade_mesh.top_radius=.131
+				shade_mesh.bottom_radius=.2
+				shade_mesh.height=.292
+				shade_mesh.radial_segments=24
+				g.decor.piece(n,shade_mesh,Vector3(0,1.59,0),CREAM).material_override=shade
+				light(n,Vector3(0,1.44,0),"ffcc86",2.1)
+		RACK:
+			populate_rack(n,it)
+
+func rack_slot(item)->int:
+	var node:Node3D=objects[item.id]
+	var start:=node.to_local(g.eyes.global_position)
+	var ray:Vector3=node.global_basis.inverse()*-g.eyes.global_basis.z
+	# Project the crosshair onto the shelf, accounting for the furniture rotation.
+	var point:=start+ray*maxf(0.,(.07-start.z)/ray.z) if absf(ray.z)>.01 else start
+	var slot:=2 if point.x<0. else 3
+	if point.y>1.776:slot=5 if point.x<0. else 6
+	elif point.y>1.176:slot=0 if point.x<0. else 1
+	elif absf(point.x)<.216:slot=4
+	var first:int=item.get("rack_page",0)*Furnishings.RACK_X.size()
+	return first+slot if first+slot<g.school.FISH.size() else first
+
+func rack_pages()->int:
+	return ceili(float(g.school.FISH.size())/Furnishings.RACK_X.size())
+
+func cycle_rack(item):
+	item.rack_page=(item.get("rack_page",0)+1)%rack_pages()
+	refresh_racks()
+	g.tone(576.,.055)
+	g.save_game()
+
+func populate_rack(n:Node3D,item):
+	var display:=Node3D.new()
+	display.name="Trophies"
+	n.add_child(display)
+	for i in Furnishings.RACK_X.size():
+		var k:int=i+item.get("rack_page",0)*Furnishings.RACK_X.size()
+		if k>=g.s.best.size():continue
+		var cm:float=g.s.best[k]
+		var x:float=Furnishings.RACK_X[i]
+		var y:=Furnishings.rack_base(i)
+		var label:=Label3D.new()
+		label.text="%.1f cm"%cm if cm>0. else "—"
+		label.font=g.font
+		label.font_size=42
+		label.pixel_size=.00105
+		label.modulate=Color("ffde93" if cm>0. else "82a3ab")
+		label.outline_size=0
+		label.position=Vector3(x,y+.039,.196)
+		display.add_child(label)
+		if cm<=0.:continue
+		var fish:MeshInstance3D=g.school.model(k)
+		fish.position=Vector3(x-.022,y+.266,0)
+		fish.scale=Vector3.ONE*(.80 if i<2 else (.64 if i>=5 else .51))
+		if k in [8,9,14,15]:fish.scale=Vector3.ONE*(.59 if i<2 else .49)
+		fish.set_instance_shader_parameter("gilded",g.s.gold_count.get(k,0)>0)
+		display.add_child(fish)
+
+func refresh_racks():
+	for item in g.s.homes:
+		if item.k!=RACK or not objects.has(item.id):continue
+		var n:Node3D=objects[item.id]
+		var old:=n.get_node("Trophies")
+		n.remove_child(old)
+		old.queue_free()
+		populate_rack(n,item)
+
+func render_all():
+	render_drops()
+	g.life.routes.rebuild(self)
+	g.sensor=0.
+	var remaining:={}
+	for d in doors:
+		if d.open:remaining[Vector2i(d.id,d.face)]=d.countdown
+	doors.clear()
+	for object in objects.values():
+		remove_child(object)
+		object.queue_free()
+	objects.clear()
+	tank_fish.clear()
+	tank.streams.clear()
+	for it in g.s.homes:
+		var node=solid_node(self,it.id)
+		node.position=Vector3(it.p.x,4.017,it.p.y)
+		node.rotation.y=it.r*PI*.5
+		objects[it.id]=node
+		if it.k==0:cabin(node,it)
+		else:furniture(node,it)
+	for d in doors:
+		if d.open:d.countdown=remaining.get(Vector2i(d.id,d.face),AUTO_CLOSE)
+
+func swim(t:float):
+	tank.animate(t)
+	for row in tank_fish:
+		var phase:float=t*(.64+row[1]*.048)+row[1]*1.9
+		if row[2]==8:phase=phase*.35
+		if row[2]==9:phase=phase*.63+.17*sin(t*2.2)
+		if row[2]==14:phase=phase*.17
+		if row[2]==15:phase=phase*.59+.19*sin(t*2.2)
+		if row[2]==16:phase*=.58
+		if row[2]==17:phase=phase*1.42+.16*sin(t*2.3)
+		if row[2]==18:
+			phase=t*TAU/5.58
+			phase=phase-.28*sin(phase*3.)+row[1]*1.9
+		if row[2]==19:phase=phase*.68+.2*sin(t*1.8)
+		var body:MeshInstance3D=row[0]
+		# Leave turning room near the end panes, especially for longer specimens.
+		var z_width:=.145
+		body.rotation.y=atan2(z_width*cos(phase),.422*sin(phase))
+		var reach:float=body.scale.x*(.43*absf(sin(body.rotation.y))+.105*absf(cos(body.rotation.y)))
+		var turn_room:=clampf(.28-reach,.038,z_width)
+		body.position=Vector3(cos(phase)*.422,.864+row[1]*.116+.029*sin(phase*3),sin(phase)*turn_room)
+		if row[2]==8:row[0].position.y+=.032*sin(t*2.35)
+		if row[2]==14:row[0].position.y=.816+.076*maxf(0.,sin(t*2.24+row[1]*.64))
+		if row[2]==16:
+			row[0].position.y=.867+.017*sin(phase*4.)
+			row[0].rotation.z=.34*maxf(0.,sin(phase*4.))
+		row[0].set_instance_shader_parameter("beat",t*5.6+row[1]*1.6)
+
+
+# The two leaves slide into pockets inside the fixed side panels.
+func slider(frame,room:Dictionary,i:int,near):
+	var key:="pair%d"%near.id if near else "outer%d"%i
+	var open:bool=room.opened.get(key,false)
+	var rail:=Node3D.new()
+	frame.add_child(rail)
+	rail.position=Vector3(0,0,1.94)
+	var block:=CollisionShape3D.new()
+	var slab:=BoxShape3D.new()
+	slab.size=Vector3(1.46,2.69,.08)
+	block.shape=slab
+	block.position=Vector3(0,1.36,1.94)
+	block.disabled=open
+	frame.add_child(block)
+	var leaves:=[]
+	for s in [-1,1]:
+		var leaf:=Node3D.new()
+		rail.add_child(leaf)
+		leaf.position.x=s*(1.116 if open else .37)
+		box(leaf,Vector3(0,1.36,0),Vector3(.74,2.66,.048),INK)
+		box(leaf,Vector3(.022*s,1.37,0),Vector3(.648,2.51,.062),"c3d0cb")
+		box(leaf,Vector3(.022*s,1.81,0),Vector3(.658,.57,.076),"254957")
+		box(leaf,Vector3(.022*s,1.47,0),Vector3(.661,.056,.077),GOLD)
+		box(leaf,Vector3(-.29*s,1.17,0),Vector3(.042,.34,.079),MINT)
+		for y in [.28,.35,.42]:box(leaf,Vector3(.1*s,y,0),Vector3(.32,.026,.076),INK)
+		leaves.append(leaf)
+	doors.append({"id":room.id,"face":i,"key":key,"rail":rail,"block":block,"leaves":leaves,"open":open,"countdown":AUTO_CLOSE,"shared":near!=null,"slide":1. if open else 0.})
+
+func aim_door():
+	var best= null
+	var distance:=3.6
+	var a:Vector3=g.eyes.global_position
+	var dir:Vector3=-g.eyes.global_basis.z
+	var hit:=get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,a+dir*distance,3,[g.body.get_rid()]))
+	if hit:distance=a.distance_to(hit.position)+.13
+	for d in doors:
+		var origin:Vector3=d.rail.to_local(a)
+		var ray:Vector3=d.rail.global_basis.inverse()*dir
+		if absf(ray.z)<.01:continue
+		var t:float=-origin.z/ray.z
+		if t<(-.38 if d.open and occupied(d) else 0.) or t>distance:continue
+		var p:=origin+t*ray
+		if absf(p.x)<.846 and p.y>.0 and p.y<2.85:
+			best=d
+			distance=t
+	return best
+
+func occupied(d:Dictionary)->bool:
+	var local:Vector3=d.rail.to_local(g.body.global_position)
+	return absf(local.z)<.49 and absf(local.x)<1.08 and local.y<2.76
+
+func toggle_door(d:Dictionary):
+	if d.open and occupied(d):
+		g.note("请先离开门口")
+		return
+	d.open=not d.open
+	d.countdown=AUTO_CLOSE
+	find_id(d.id).opened[d.key]=d.open
+	g.tone(342 if d.open else 244,.21)
+	g.save_game()
+
+func slide(delta:float):
+	for d in doors:
+		if d.open:
+			if occupied(d):d.countdown=AUTO_CLOSE
+			elif d.slide>=1.:
+				d.countdown-=delta
+				if d.countdown<=0.:toggle_door(d)
+		elif d.slide>0. and occupied(d):
+			toggle_door(d)
+		var end:=1. if d.open else 0.
+		if d.slide==end:continue
+		d.slide=move_toward(d.slide,end,delta*2.9)
+		var gap:=smoothstep(0.,1.,d.slide)
+		d.leaves[0].position.x=-.37-.746*gap
+		d.leaves[1].position.x=.37+.746*gap
+		d.block.disabled=gap>.82
+
+# Project the ray through empty partitions too. A solid hit caps the distance so
+# the printer cannot edit behind a window, a cabinet or another wall.
+func surface()->Dictionary:
+	var eye:Vector3=g.eyes.global_position
+	var dir:Vector3=-g.eyes.global_basis.z
+	var ray:=PhysicsRayQueryParameters3D.create(eye,eye+dir*5.,3,[g.body.get_rid()])
+	var hit:=get_world_3d().direct_space_state.intersect_ray(ray)
+	var best:={}
+	var distance:=5.
+	if hit:
+		distance=eye.distance_to(hit.position)
+		if hit.collider.has_meta("face"):
+			best={"room":find_id(hit.collider.get_meta("serial")),"face":hit.collider.get_meta("face")}
+	for room in g.s.homes:
+		if room.k!=0:continue
+		for i in 4:
+			var n:=side(room,i)
+			var d:=Vector3(n.x,0,n.y)
+			var cosine:=dir.dot(d)
+			if absf(cosine)<.01:continue
+			var center:=Vector3(room.p.x,4.,room.p.y)+d*2.
+			var t:float=(center-eye).dot(d)/cosine
+			if t<.03 or t>=distance:continue
+			var delta:=eye+dir*t-center
+			if delta.y<0. or delta.y>3.12 or absf(delta.x*n.y-delta.z*n.x)>2.:continue
+			if wall_at(room,i,g.s.homes)!=3 and not opening(room,i):continue
+			distance=t
+			best={"room":room,"face":i}
+	return best
+
+func opening(room,i:int)->bool:
+	for door in doors:
+		if door.id==room.id and door.face==i:return door.open
+	return false
+
+func condition(it)->String:
+	if it.k==TURRET:return "炮台耐久  %d / 6"%(6-it.get("dents",0))
+	return "居住舱耐久  %d / 100"%(100-loss(it))
+
+func loss(it)->int:
+	if it.k==TURRET:return it.get("dents",0)
+	var total:=0
+	for value in it.get("wear",{}).values():total+=value
+	return clampi(maxi(total,5 if it.scratched else 0),0,100)
+
+func repair(it):
+	if not it or it.k not in [0,TURRET] or g.life.raid>=0.:return
+	if loss(it)==0:
+		g.note("状态完好，无需修补")
+		return
+	if g.s.patches<=0:
+		g.note("修补套件已用完，补给站可以领取或购买")
+		return
+	g.s.patches-=1
+	if it.k==0:
+		it.scratched=false
+		it.erase("wear")
+	else:it.dents=0
+	render_all()
+	g.changed(NAMES[it.k]+"已修复    ·    剩余 %d 份套件"%g.s.patches)
+
+func begin_tool(style:int):
+	cancel()
+	if g.life.raid>=0. or not g.s.issued:return
+	tool=style
+	draw_style()
+	g.message_timer=0.
+	update_tool()
+
+func trace_box(x:float,y:float,w:float,h:float,fill:=false):
+	var line=box(tracing,Vector3(x,y,0),Vector3(w,h,.005 if fill else .012),MINT)
+	line.material_override=wash if fill else mark_mat
+	line.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func draw_style():
+	for line in tracing.get_children():
+		tracing.remove_child(line)
+		line.queue_free()
+	trace_box(0,0,.98,.98,true)
+	match tool:
+		1,2:
+			var w:=.20 if tool==1 else .44
+			var top:=.39
+			var base:=-.49 if tool==1 else -.29
+			for sign_x in [-1,1]:trace_box(sign_x*w,(base+top)*.5,.006,top-base)
+			for y in [top,base]:trace_box(0,y,w*2.,.008)
+			if tool==1:
+				trace_box(0,-.05,.004,.88)
+				for x in [-.026,.026]:trace_box(x,-.09,.009,.12)
+			else:
+				for x in [-.16,-.10,.10,.16]:trace_box(x,.05,.006,.11)
+		0,3,REPAIR:
+			for x in [-1.,1.]:
+				for y in [-1.,1.]:
+					trace_box(x*.19,y*.145,.008,.09)
+					trace_box(x*.154,y*.19,.08,.009)
+			if tool==3:
+				for x in [-1.,1.]:
+					for y in [-1.,1.]:
+						trace_box(.108*x,y*.024,.06,.009)
+						tracing.get_child(-1).rotation.z=-x*y*.74
+
+func update_tool():
+	outline.hide()
+	var face:=surface()
+	var it=focus() if tool==REPAIR else face.get("room")
+	why="对准受损的居住舱或炮台" if tool==REPAIR else "对准舱壁或联通处"
+	if not it or it.k not in [0,TURRET]:return
+	var valid:=true
+	if tool==REPAIR:
+		why=condition(it)
+		if loss(it)==0:why+="    ·    无需修补";valid=false
+		elif g.s.patches<=0:why+="    ·    套件不足";valid=false
+		else:why+="    ·    左键修补  ×1"
+	else:
+		var shared:bool=neighbor(it,face.face,g.s.homes)!=null
+		var current:=wall_at(it,face.face,g.s.homes)
+		var name_text:String="缺口" if current==3 and not shared else TOOLS[current]
+		why=condition(it)+"    ·    "+name_text+"  →  "+TOOLS[tool]
+		if tool==3 and not shared:why="联通需要两间相邻的居住舱";valid=false
+		elif tool==current:why=condition(it)+"    ·    已是"+name_text;valid=false
+	mark_mat.albedo_color=Color(MINT if valid else GOLD)
+	wash.albedo_color=Color("4ae4c128" if valid else "ffae4824")
+	if it.k==TURRET:
+		outline.rotation.y=g.eyes.rotation.y
+		outline.position=Vector3(it.p.x,4.84,it.p.y)+outline.basis.z.normalized()*.64
+		outline.scale=Vector3(1.33,1.62,1.)
+	elif face and face.room.id==it.id:
+		var n:=side(it,face.face)
+		var offset:=2.11 if n.dot(g.xy()-it.p)>2. else 1.81
+		outline.position=Vector3(it.p.x+n.x*offset,5.57,it.p.y+n.y*offset)
+		outline.rotation.y=atan2(n.x,n.y)
+		outline.scale=Vector3(3.73,2.96,1.)
+	else:return
+	outline.show()
+
+func apply_tool():
+	if tool<0 or g.life.raid>=0.:return
+	if tool==REPAIR:
+		repair(focus())
+	else:
+		var face:=surface()
+		if not face.is_empty():change_wall(face.room.id,face.face,tool)
+
+# Only the connected living area containing the selected bed needs sealing.
+func unsafe(p:Vector2)->bool:
+	var queue:=[]
+	for it in g.s.homes:
+		if it.k==0 and rect(it).has_point(p):queue.append(it)
+	var seen:={}
+	while not queue.is_empty():
+		var room=queue.pop_back()
+		if seen.has(room.id):continue
+		seen[room.id]=true
+		for i in 4:
+			var style:=wall_at(room,i,g.s.homes)
+			if style not in [1,3]:continue
+			var other=neighbor(room,i,g.s.homes)
+			if other:queue.append(other)
+			elif style==3:return true
+	return false
+
+func hit_wall(room,i:int,damage:int):
+	if not find_id(room.id) or wall_at(room,i,g.s.homes)==3:return
+	var wear:Dictionary=room.get("wear",{})
+	wear[i]=wear.get(i,0)+damage
+	room.wear=wear
+	room.scratched=true
+	if loss(room)>=100:
+		destroy_room(room)
+	else:scuff(objects[room.id],i)
+
+func destroy_room(room):
+	cancel()
+	undo_info.clear()
+	var footprint:=rect(room)
+	var survivors:=[]
+	var amount:=0
+	for it in g.s.homes:
+		if it.id==room.id:continue
+		if it.k!=0 and footprint.intersects(rect(it)):
+			g.s.drops.append({"k":it.k,"p":it.p})
+			amount+=1
+			continue
+		if it.k==0:
+			for i in 4:
+				if it.p+side(it,i)*4.!=room.p:continue
+				# A shared opening survives as an exterior breach, even on reload.
+				it.walls[i]=wall_at(it,i,g.s.homes)
+				it.opened.erase("outer%d"%i)
+		survivors.append(it)
+	g.s.homes=survivors
+	reconcile(survivors)
+	render_all()
+	g.note("居住舱损毁   ·   %d 个家具模块落地，容器内物品已遗失"%amount)
+	g.tone(62,.45)
+
+func render_drops():
+	for old in salvage.get_children():
+		salvage.remove_child(old)
+		old.queue_free()
+	for drop in g.s.drops:
+		var pack_node:=Node3D.new()
+		salvage.add_child(pack_node)
+		pack_node.position=Vector3(drop.p.x,4.15,drop.p.y)
+		box(pack_node,Vector3.ZERO,Vector3(.42,.21,.31),INK)
+		box(pack_node,Vector3.UP*.108,Vector3(.42,.042,.31),CREAM)
+		for x in [-.14,.14]:
+			box(pack_node,Vector3(x,0,0),Vector3(.046,.27,.325),GOLD)
+		box(pack_node,Vector3.UP*.135,Vector3(.12,.018,.058),MINT)
+		box(pack_node,Vector3.UP*.43,Vector3(.11,.11,.11),MINT).rotation.z=PI*.25
+
+func collect_drops():
+	if g.s.drops.is_empty():return
+	var picked:=false
+	for drop in g.s.drops.duplicate():
+		if g.xy().distance_to(drop.p)>1.32:continue
+		var ray:=PhysicsRayQueryParameters3D.create(g.eyes.global_position,Vector3(drop.p.x,4.22,drop.p.y),3,[g.body.get_rid()])
+		if get_world_3d().direct_space_state.intersect_ray(ray):continue
+		g.s.drops.erase(drop)
+		g.s.kit[drop.k]+=1
+		g.receipts.gain("kit"+str(drop.k),NAMES[drop.k]+"模块")
+		picked=true
+	if picked:
+		render_drops()
+		g.save_game()
+
+func mark_exterior():
+	var best:=INF
+	var selected
+	var index:=0
+	for room in g.s.homes:
+		if room.k!=0:continue
+		for i in 4:
+			if neighbor(room,i,g.s.homes) or room.walls[i]==3:continue
+			var n:=side(room,i)
+			var d:float=(room.p+n*3.).distance_to(g.land.PORT)
+			if room.walls[i]==2:d+=10.
+			if d<best:
+				selected=room
+				index=i
+				best=d
+	if selected:
+		if not g.s.taught:selected.claw=index
+		hit_wall(selected,index,5)
+
+func claw_mark()->Dictionary:
+	for room in g.s.homes:
+		if not room.has("claw"):continue
+		var i:int=room.claw
+		if neighbor(room,i,g.s.homes):continue
+		var wall=objects[room.id].get_node_or_null("Wall%d"%i)
+		if not wall:continue
+		return {"point":wall.to_global(scratch_point(wall)+Vector3.BACK*.035),"normal":wall.global_basis.z,"wall":wall}
+	return {}
+
+var observing_mark:=false
+
+func inspect_claws():
+	if g.s.taught or g.day()==1 or g.s.claim!=g.day() or g.school.state or g.hands.consuming or g.seat.active or tool>=0 or chosen>=0:return
+	var mark:=claw_mark()
+	if mark.is_empty():return
+	var to:Vector3=mark.point-g.eyes.global_position
+	if to.length()>3.6 or to.dot(mark.normal)>-.18 or -g.eyes.global_basis.z.dot(to.normalized())<.80:
+		observing_mark=false
+		return
+	if observing_mark:return
+	var ray:=PhysicsRayQueryParameters3D.create(g.eyes.global_position,mark.point,3,[g.body.get_rid()])
+	if get_world_3d().direct_space_state.intersect_ray(ray):return
+	observing_mark=true
+	g.dialogue.start(mark.wall,{"name":"居住舱外墙","mark":mark.point,"normal":mark.normal,"start":"claw",
+		"pages":{"claw":["（房间外墙上有几个爪印）",[["……","observed"]]]}})

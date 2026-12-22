@@ -1,0 +1,341 @@
+extends "res://demo/item_art.gd"
+var g
+var last:=[]
+func sync(game,viewport:Vector2):
+	g=game
+	size=viewport
+	face=g.font
+	var s=g.s
+	var snapshot:=[size,g.sea.state.afloat,g.sea.state.port,g.day(),g.time_text(),ceili(s.hp),ceili(s.food),ceili(g.energy()),g.hands.current,g.hands.use_progress,s.issued,g.has_laser(),s.caught,s.meals,s.med,s.bait,s.supply[s.bait],s.rod,g.school.state,g.school.observing,g.school.landed_timer,g.school.release_time,g.home.chosen,s.kit[g.home.chosen] if g.home.chosen>=0 else 0,g.home.moving_rooms,g.home.why,g.home.tool,s.patches,g.home.held,g.home.finish,g.home.table_id,g.seat.active,g.seat.fast,g.seat.quiet,g.home.anchored,g.home.turn,g.home.snapped_room,g.life.raid>=0.,g.life.combat.hurt>0.]
+	if snapshot!=last or g.school.observing or g.sea.state.afloat or g.sea.far_island() or g.school.state or g.hands.current==2 or g.life.raid>=0. or g.life.combat.hurt>0. or g.life.combat.confirmed>0.:
+		last=snapshot
+		queue_redraw()
+
+var fades:Dictionary={}
+
+func shade(area:Rect2,origin:Vector2,end:Vector2,strength:float):
+	var key:=[origin,end]
+	if not fades.has(key):
+		var tex:=GradientTexture2D.new()
+		tex.width=128
+		tex.height=96
+		tex.fill=GradientTexture2D.FILL_RADIAL
+		tex.fill_from=origin
+		tex.fill_to=end
+		tex.gradient=Gradient.new()
+		tex.gradient.colors=PackedColorArray([Color("0b2338"),Color("0b233800")])
+		tex.gradient.interpolation_mode=Gradient.GRADIENT_INTERPOLATE_CUBIC
+		fades[key]=tex
+	draw_texture_rect(fades[key],area,false,Color(1,1,1,strength))
+
+func readout(x:float,y:float,value:String,pt:int,w:float,align:=HORIZONTAL_ALIGNMENT_LEFT,col:="fffaf0"):
+	draw_string_outline(face,Vector2(x,y+1),value,align,w,pt,4,Color("10293d73"))
+	title(x,y,value,pt,col,w,align)
+
+func moon(x:float,y:float,r:float,c:String):
+	var points:=[]
+	for j in 25:
+		var v:=Vector2.from_angle(PI*(-.5-1.5*j/24.))*r
+		points.append(Vector2(x+v.x,y+v.y))
+	for j in range(1,21):
+		var v:=Vector2.from_angle(.44+3.83*j/21.)*r*.75
+		points.append(Vector2(x+r*.32+v.x,y-r*.32+v.y))
+	draw_colored_polygon(PackedVector2Array(points),Color(c))
+
+func status():
+	var h:=size.y
+	shade(Rect2(0,0,548,197),Vector2.ZERO,Vector2.RIGHT,.64)
+	shade(Rect2(size.x-275,0,275,149),Vector2.RIGHT,Vector2.ZERO,.56)
+	shade(Rect2(0,h-192,385,192),Vector2.DOWN,Vector2.ZERO,.78)
+	readout(35,54,g.time_text(),31,162)
+	# The amber section marks 06–18 on the small 24-hour scale.
+	var t:float=g.minute()/1440.
+	rect(36,68,144,3,"142e4699")
+	rect(72,68,72,3,"ffd088")
+	for i in 5:rect(36+36*i,66,1,7,"fff9dcbd")
+	dot(36+144*t,69,5,INK)
+	dot(36+144*t,69,3.4,WHITE)
+	var x:=size.x-154
+	if g.night():
+		moon(x,45,14,"c4caff")
+		star(x+5,39,5,WHITE)
+	else:
+		dot(x,45,9,GOLD)
+		for i in 8:
+			var v:=Vector2.from_angle(PI*.25*i)
+			stroke(x+v.x*12,45+v.y*12,x+v.x*17,45+v.y*17,GOLD,2.5)
+	readout(x+25,51,"DAY",16,42)
+	readout(x+67,55,"%02d"%g.day(),28,87)
+	for j in 3:
+		var tint:String=[RED,GOLD,"b6b8ff"][j]
+		var amount:int=ceili([g.s.hp,g.s.food,g.energy()][j])
+		var y:=h-112+j*33
+		if j==0:
+			dot(41,y-3,5.8,tint)
+			dot(50,y-3,5.8,tint)
+			poly([36,y,55,y,45.5,y+10],tint)
+		elif j==1:
+			arc(46,y,9,0,TAU,tint,2.5)
+			dot(46,y,5,tint)
+		else:
+			poly([47,y-12,37,y+2,44,y+2,42,y+12,55,y-3,48,y-3,51,y-12],tint)
+		rect(68,y-4,134,9,"122738a8")
+		if amount>0:rect(69,y-3,1.32*amount,7,tint)
+		for k in range(1,4):rect(69+33*k,y-3,1,7,"13293669")
+		readout(205,y+6,str(amount),16,37,HORIZONTAL_ALIGNMENT_RIGHT)
+
+func belt_icons():
+	var x:=roundf((size.x-436.)*.5)
+	var y:=size.y-91.
+	var keys:=shortcut_keys(g)
+	shade(Rect2(x-164,y-100,764,214),Vector2(.5,.60),Vector2(1.,.60),.54)
+	for i in 6:
+		var l:=x+74*i
+		var active:bool=g.hands.current==i+1
+		var locked:bool=i==1 and not g.has_laser()
+		var top:=y-5 if active else y
+		plate(Rect2(l,top,66,65),"1f5266c5" if active else "0b233472",GOLD if active else "fff9df59",2 if active else 1)
+		icon(keys[i],Vector2(l+34,top+32),.72)
+		if locked:
+			rect(l,top,66,65,"0b22328c")
+			icon("lock",Vector2(l+49,top+47),.38)
+		readout(l+7,top+17,str(i+1),13,17,HORIZONTAL_ALIGNMENT_LEFT,GOLD if active else WHITE)
+		if i>=3:
+			var n:String=[str(g.s.meals),str(g.s.med),str(g.s.supply[g.s.bait]) if g.s.bait else "∞"][i-3]
+			readout(l,top+60,n,13,59,HORIZONTAL_ALIGNMENT_RIGHT)
+		if active:rect(l+19,top+69,28,3,GOLD)
+
+func _draw():
+	if not g:return
+	var h:=size.y
+	if g.seat.active:
+		seat_panel()
+		return
+	status()
+	if g.sea.state.afloat:
+		var sea=g.sea
+		var ship=sea.state
+		var goal:int=sea.destination()
+		var destination:String=sea.Regions.PLACE[goal]
+		var fraction:float=ship.hp/sea.MAX_HP[ship.tier]
+		var col:=MINT if fraction>.3 else RED
+		plate(Rect2(32,96,312,121),"0b2334db","477885")
+		title(50,125,sea.NAMES[ship.tier],18,WHITE)
+		title(170,125,"%.1f m/s"%absf(sea.speed),17,MINT,155,HORIZONTAL_ALIGNMENT_RIGHT)
+		title(50,154,"船体  %d / %d"%[ceili(ship.hp),sea.MAX_HP[ship.tier]],15,col)
+		var warning:bool=not g.night() and sea.exposed()
+		title(161,154,"毒雾" if warning else ("外海" if sea.exposed() else "近岸"),15,RED if warning else WHITE,164,HORIZONTAL_ALIGNMENT_RIGHT)
+		rect(50,165,274,5,"375267")
+		if fraction>0.:rect(50,165,274*fraction,5,col)
+		title(50,198,destination+"泊位   %d m"%ship.p.distance_to(sea.PORTS[goal]),16,GOLD)
+		title(218,198,"向前看  F",14,WHITE,107,HORIZONTAL_ALIGNMENT_RIGHT)
+		if sea.danger>0.:draw_rect(Rect2(Vector2.ZERO,size),Color(1.,.28,.1,sea.danger),false,12.)
+	elif g.sea.far_island() and g.life.raid<0.:
+		readout(34,112,g.sea.Regions.PLACE[g.sea.state.port]+"    /    "+g.sea.Regions.EN[g.sea.state.port],18,315,HORIZONTAL_ALIGNMENT_LEFT,GOLD)
+		readout(34,141,g.sea.Regions.HINTS[g.sea.state.port],15,320)
+	if g.s.issued:belt_icons()
+	g.life.combat.draw(self)
+	if g.hands.consuming:
+		var mid:=size.x*.5
+		var text:String={4:"正在进食",5:"正在治疗",7:"正在吃烤鱼"}[g.hands.consuming]
+		var top:=roundf(h*.375)
+		readout(mid-140,top,text+"   ·   右键取消",17,280,HORIZONTAL_ALIGNMENT_CENTER)
+		rect(mid-99,top+13,198,6,DEEP)
+		rect(mid-98,top+14,196.*g.hands.use_progress,4,MINT if g.hands.consuming==5 else GOLD)
+	var rod=g.school
+	if rod.observing and rod.state==rod.IDLE and rod.landed_timer<=0.:
+		var seen=rod.observation()
+		if seen:observe_body(rod,seen)
+	if rod.state==rod.WINDUP and rod.castable and rod.elapsed>rod.WINDUP_DELAY:
+		marker(rod.aim,MINT)
+	elif rod.state==rod.BITE:
+		marker(rod.float_tip.position,GOLD)
+	if rod.state==rod.WINDUP and rod.elapsed>rod.WINDUP_DELAY:
+		cast_gauge(rod)
+	elif rod.state==rod.REEL:
+		reel_gauge(rod)
+
+	if g.home.tool>=0 or (g.hands.current==3 and (not g.induction.visible or g.home.chosen>=0)):
+		var b=g.home
+		var moving:bool=b.held>=0
+		var rows:=[]
+		var name_text:="打印枪"
+		if b.tool>=0:
+			name_text=b.TOOLS[b.tool]+("  × %d"%g.s.patches if b.tool==b.REPAIR else "    /    舱壁")
+			rows=[["左键","修补" if b.tool==b.REPAIR else "应用样式"],["Z","更换工具"],["右键","取消选择"]]
+		elif b.chosen<0:
+			rows=[["左键","选择物件"],["Z","打印目录"],["右键","收起"]]
+		else:
+			name_text=b.NAMES[b.chosen]+"    "+str(b.turn*90)+"°"
+			if not moving:name_text+="   ×%d"%g.s.kit[b.chosen]
+			elif b.chosen==0:name_text="整栋搬迁   ·   %d 间"%b.moving_rooms
+			rows=[["左键","确认换色" if b.confirming_finish() else ("确认移动" if b.held>=0 else "放置")],["R","换边" if b.table_id>=0 else "旋转"]]
+			if b.chosen>0:rows.append(["C","换色  "+b.FINISHES[b.finish]])
+			if b.chosen==b.CHAIR:rows.append(["X","解除对齐" if b.table_id>=0 else "对齐圆桌"])
+			if moving:rows.append(["T","回收此空舱" if b.chosen==0 else "收回模块"])
+			if b.snapped_room:rows.append(["X","直接联通"])
+			rows.append(["右键","取消选择"])
+		var pos:=size.x-217
+		var top:=h*.46-90
+		shade(Rect2(size.x-552,top-132,552,338+rows.size()*36),Vector2(1,.5),Vector2(.5,.5),.88)
+		if b.moving_rooms>0:floor_plan(b,Vector2(pos+96,top-62))
+		readout(pos+18,top+33,name_text,18,180,HORIZONTAL_ALIGNMENT_LEFT,MINT)
+		stroke(pos+16,top+47,pos+176,top+47,"44717c",1)
+		for i in rows.size():
+			var yy:=top+57+36*i
+			plate(Rect2(pos+16,yy,46,26),"18394ebd","d9fdf385")
+			title(pos+16,yy+18,rows[i][0],14,WHITE,46,HORIZONTAL_ALIGNMENT_CENTER)
+			readout(pos+76,yy+19,rows[i][1],16,138)
+			if rows[i][0]=="C":rect(pos+161,yy+6,14,14,b.Furnishings.TRIM[b.finish])
+
+# Keep the entire moving footprint readable when one wing is out of view.
+func floor_plan(b,center:Vector2):
+	var bounds:=Rect2(b.aim,Vector2.ZERO)
+	var members:=[]
+	for it in b.candidate:
+		if not b.moving_ids.has(it.id):continue
+		members.append(it)
+		if it.k==0:bounds=bounds.merge(b.rect(it))
+	var zoom:=minf(146./bounds.size.x,102./bounds.size.y)
+	var origin:=center-bounds.get_center()*zoom
+	var edge:=MINT if b.why.is_empty() else RED
+	plate(Rect2(center-Vector2(81,59),Vector2(162,118)),"0b2334c9","417080")
+	for it in members:
+		if it.k!=0:continue
+		var r:Rect2=b.rect(it)
+		var area:=Rect2(origin+r.position*zoom,r.size*zoom)
+		plate(area,"306d78" if b.held==it.id else "1b4050")
+		for i in 4:
+			var style:int=b.wall_at(it,i,b.candidate)
+			if style==3:continue
+			var n:Vector2=b.side(it,i)
+			var mid:=area.get_center()+n*2.*zoom
+			var side:=n.orthogonal()*zoom
+			var gap:=.77 if style==1 else 0.
+			for sign_x in [-1.,1.]:
+				draw_line(mid+side*gap*sign_x,mid+side*2.*sign_x,Color(edge),2.)
+			if style==1:draw_line(mid-side*.6,mid+side*.6,Color(GOLD),3.)
+	for it in members:
+		if it.k==0:continue
+		var r:Rect2=b.rect(it)
+		plate(Rect2(origin+r.position*zoom,r.size*zoom),"d5ede4ba")
+
+func seat_panel():
+	var x:float=roundf((size.x-506.)*.5)
+	var y:float=size.y-116.
+	var fast:bool=g.seat.fast
+	plate(Rect2(x,y,506,90),"0b2334ee",LINE_EDGE)
+	title(x+18,y+32,g.time_text(),23,WHITE)
+	var status:="坐下休息" if not fast else "等待   × %d"%g.seat.SPEED
+	title(x+111,y+31,status,16,MINT)
+	var detail:String="饱食   %d     精力   %d"%[ceili(g.s.food),ceili(g.energy())]
+	if fast:detail=g.seat.reason+"   "+g.format_time(g.seat.stop_at)
+	title(x+218,y+31,detail,15,GOLD if fast else SOFT_BLUE,270,HORIZONTAL_ALIGNMENT_RIGHT)
+	var p:float=g.minute()/1440.
+	rect(x+18,y+44,470,4,"586b95")
+	rect(x+135.5,y+44,235,4,"e9a757")
+	rect(x+16+470*p,y+40,4,12,WHITE)
+	title(x+18,y+76,"E   起身",15)
+	title(x+109,y+76,"松开空格停止等待" if fast else "长按空格   加速等待",15,MINT if fast else WHITE)
+	title(x+302,y+76,"H   隐藏界面",15,WHITE,186,HORIZONTAL_ALIGNMENT_RIGHT)
+
+const SOFT_BLUE:="b1d3da"
+func cast_gauge(rod):
+	var x:=size.x*.5-184.
+	var y:=size.y-204.
+	var fill:=MINT if rod.castable else RED
+	var progress:float=rod.charge
+	plate(Rect2(x,y,368,90),"0b2334ed",LINE_EDGE)
+	title(x+19,y+29,"收力" if rod.returning else "蓄力",16,fill)
+	var feeding:String=rod.feeding_tip()
+	if "有毒" in feeding:
+		title(x+84,y+29,feeding,15,RED,200,HORIZONTAL_ALIGNMENT_CENTER)
+	elif feeding!="" and ("将至" in feeding or "受惊" in feeding or "过境" in feeding or g.s.tracked<0 or rod.aim_advice(g.s.tracked)=="钓点合适"):
+		title(x+84,y+29,feeding,15,GOLD,200,HORIZONTAL_ALIGNMENT_CENTER)
+	elif rod.castable and g.s.tracked>=0:
+		var advice:String=rod.aim_advice(g.s.tracked)
+		title(x+84,y+29,advice,15,MINT if advice=="钓点合适" else GOLD,200,HORIZONTAL_ALIGNMENT_CENTER)
+	elif rod.castable:
+		title(x+84,y+29,"水深 %.1f m"%rod.depth_at_aim,15,SOFT_BLUE,200,HORIZONTAL_ALIGNMENT_CENTER)
+	title(x+192,y+29,"%.1f m"%rod.cast_distance,18,WHITE,157,HORIZONTAL_ALIGNMENT_RIGHT)
+	# The thin rail stays fixed as the handle sweeps, including on the return.
+	var band:Vector2=rod.water_band
+	rect(x+20,y+41,328,6,"3b5c69")
+	if progress>.005:rect(x+20,y+41,328*progress,6,fill)
+	rect(x+20,y+52,328,3,"884950")
+	if band.y>band.x:rect(x+20+328*band.x,y+52,328*(band.y-band.x),3,MINT)
+	for j in 9:
+		var tick:=x+20+j*41
+		stroke(tick,y+38,tick,y+40,"a6c9c8",1.5)
+	var center:=x+20+328*progress
+	dot(center,y+45,7,WHITE)
+	var dir:float=-1. if rod.returning else 1.
+	poly([center+3*dir,y+45,center-2*dir,y+41,center-2*dir,y+49],INK)
+	title(x,y+78,rod.hint(),15,WHITE if rod.castable else "ffc4b3",368,HORIZONTAL_ALIGNMENT_CENTER)
+
+const LINE_EDGE="6998a16b"
+func reel_gauge(rod):
+	var x:=25.
+	var y:=size.y-269.
+	var warn:bool=rod.tension>.72 or rod.slack>.38
+	var tint:=RED if warn else (GOLD if rod.burst or rod.next_run<.42 else MINT)
+	plate(Rect2(x,y,384,113),"0b2334ed",tint if warn else LINE_EDGE)
+	dot(x+23,y+24,4,tint)
+	title(x+38,y+30,rod.hint(),17,tint)
+	stroke(x+18,y+42,x+366,y+42,"305061",1.)
+	for i in 2:
+		var p:float=rod.progress if i==0 else rod.tension
+		var color:=MINT if i==0 else (RED if warn else GOLD)
+		var row:=y+63+27*i
+		title(x+18,row+5,"收线" if i==0 else "张力",15)
+		title(x+309,row+5,"%d%%"%roundi(p*100.),14,color,54,HORIZONTAL_ALIGNMENT_RIGHT)
+		rect(x+68,row-4,239,8,"355463")
+		if i==1:
+			rect(x+240,row-4,67,8,"864f50")
+			if rod.slack>.38:rect(x+18,y+104,348*clampf(1.-rod.slack/1.65,0.,1.),3,RED)
+		if p>.004:rect(x+68,row-4,239*p,8,color)
+		if i==1:stroke(x+240,row-7,x+240,row+7,WHITE,2.)
+
+
+func marker(world:Vector3,tint:String):
+	if g.eyes.is_position_behind(world):return
+	var p:Vector2=g.eyes.unproject_position(world)
+	var x:=p.x
+	var y:=p.y-14.
+	poly([x-9,y-11,x+9,y-11,x,y+1],DEEP)
+	poly([x-6,y-10,x+6,y-10,x,y-2],tint)
+	if tint==GOLD:
+		if g.school.snag:
+			plate(Rect2(x-62,y-49,124,36),DEEP)
+			title(x-62,y-26,"左键  收线",17,GOLD,124,HORIZONTAL_ALIGNMENT_CENTER)
+			return
+		if g.induction.enabled() and g.school.state==g.school.BITE:
+			var fraction:=clampf(g.school.wait/2.8,0.,1.)
+			plate(Rect2(x-53,y-49,106,36),DEEP)
+			title(x-53,y-26,"左键  提竿",17,GOLD,106,HORIZONTAL_ALIGNMENT_CENTER)
+			rect(x-53,y-16,106*fraction,3,GOLD)
+			return
+		plate(Rect2(x-13,y-40,26,28),GOLD)
+		title(x-13,y-18,"!",21,DEEP,26,HORIZONTAL_ALIGNMENT_CENTER)
+
+func observe_body(rod,seen):
+	var kind:int=seen.kind
+	var ink:String=rod.Eco.RANK_COLOR[rod.Eco.RARITY[kind]]
+	var x:=roundf(size.x-295.)
+	var y:=roundf(size.y*.47-61.)
+	var danger:bool=kind==rod.Eco.KELP and rod.Eco.red_pool(seen.last_point)
+	var gilded:bool=seen.slot==0 and rod.feeding.patches[seen.site_id].gold
+	var b:int=g.s.bait
+	var label:String=rod.Eco.bait_response(kind,b) if g.s.supply[b]>0 else "忽略"
+	var action:String
+	if label=="忽略":
+		action=rod.Eco.recommendation(kind,g.s.supply)
+	else:
+		action={"喜食":"喜食","可用":"可用","轻带":"轻带后停","迎面":"投向前方"}[label]
+	shade(Rect2(x-128,y-108,497,328),Vector2(.5,.5),Vector2(.998,.5),.85)
+	rect(x,y+2,3,103,ink)
+	icon(("goldfish" if gilded else "fish")+str(kind),Vector2(x+37,y+24),.91)
+	readout(x+74,y+23,rod.FISH[kind],18,176,HORIZONTAL_ALIGNMENT_LEFT,WHITE)
+	readout(x+74,y+46,("鎏金" if gilded else rod.Eco.rarity(kind))+"   ·   "+seen.estimate(),14,176,HORIZONTAL_ALIGNMENT_LEFT,GOLD if gilded else ink)
+	readout(x+18,y+75,"水深约 %.1f m"%rod.depth_at_aim+"   ·   "+("浅水通层" if rod.depth_at_aim<1. else "偏好"+rod.Eco.LAYER_NAME[rod.Eco.LAYERS[kind]]),15,240)
+	readout(x+18,y+101,("带毒  ·  不宜食用" if danger else rod.BAIT[b]+"    /    "+action),15,242,HORIZONTAL_ALIGNMENT_LEFT,RED if danger else (GOLD if label=="忽略" else MINT))

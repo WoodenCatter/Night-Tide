@@ -1,0 +1,140 @@
+extends "res://workshop/playthrough.gd"
+
+func add_part(k:int,p:Vector2,rot:=0):
+	g.s.homes=g.home.pieces(k,p,rot,-1)
+	g.s.next+=1
+
+func run():
+	shots="--screens" in OS.get_cmdline_user_args()
+	g=load("res://demo/night_tide.tscn").instantiate()
+	root.add_child(g)
+	current_scene=g
+	if not g.test_mode:quit(1);return
+	await frames(6)
+	g.issue_kit()
+	g.receipts.clear()
+	var h=g.home
+	var s=g.s
+	s.taught=true
+	s.caught=3
+	s.clock=1900.
+	s.handover=true
+	g.life.sync()
+	add_part(0,Vector2(-6,0),1)
+	add_part(0,Vector2(-2,0))
+	h.first(0).walls[3]=1
+	add_part(1,Vector2(-2.9,0))
+	add_part(2,Vector2(-6.8,-1))
+	add_part(5,Vector2(-5.2,.9))
+	add_part(3,Vector2(-.6,1))
+	for k in [2,5]:h.first(k).stored=[{"kind":1,"cm":30.,"kg":1.,"locked":true}]
+	h.render_all()
+	await stand(Vector2(-2,0),90.,0.)
+	key(KEY_3)
+	key(KEY_Z)
+	g.menu.inventory.over="tool3"
+	g.menu.inventory.queue_redraw()
+	await frames(5)
+	await show("fabrication")
+	check(g.menu.inventory.zones.has("tool4"),"repair pinned alongside walls")
+	g.menu.inventory.activate("tool3")
+	await frames(3)
+	check(h.tool==3 and h.outline.visible,"highlight on rotated shared wall")
+	mouse(true)
+	mouse(false)
+	await frames(6)
+	check(h.wall_at(h.first(0),0,s.homes)==3,"open partition through sight")
+	key(KEY_Z)
+	g.menu.inventory.activate("tool2")
+	await frames(5)
+	check(h.surface().get("face",-1)==0,"virtual target on missing partition")
+	g.message_timer=0.
+	await show("wall-aim")
+	mouse(true)
+	mouse(false)
+	await frames(4)
+	check(h.wall_at(h.first(0),0,s.homes)==2,"window from empty space")
+	key(KEY_Z)
+	g.menu.inventory.activate("tool3")
+	h.apply_tool()
+	h.cancel()
+	await frames(6)
+	var a=g.life
+	var room=h.first(0)
+	var f=a.creature(Vector2(-8.6,0))
+	f.target={"kind":"wall","item":room,"side":2,"range":.94,"p":Vector2(-8,0)}
+	for j in 19:a.strike(f)
+	check(h.loss(room)==95 and h.objects.has(room.id),"95 damage still standing")
+	a.strike(f)
+	a.strike(f)
+	a.finish(false)
+	await frames(10)
+	check(not h.find_id(1) and h.first(0).id==2 and h.first(1)!=null and h.first(3)!=null,"selective collapse")
+	check(h.first(2)==null and h.first(5)==null and s.bag.is_empty() and s.drops.size()==2 and not s.drops[0].has("stored"),"furniture drops without contents")
+	check(h.wall_at(h.first(0),3,s.homes)==3 and h.unsafe(Vector2(-2,0)),"breach exposed")
+	g.save_game()
+	if "--save-test" in OS.get_cmdline_user_args():
+		s.drops=[]
+		check(g.restore() and s.drops.size()==2,"uncollected modules saved")
+		h.reconcile(s.homes,true)
+		h.render_all()
+		check(h.unsafe(Vector2(-2,0)),"breach persisted")
+	g.menu.open("sleep",3)
+	g.menu.act("sleep")
+	check(not a.scene_mode and "缺口" in g.message,"bed unsafe")
+	await stand(Vector2(-1.2,0),90.,-8.)
+	g.set_process(false)
+	f=a.creature(Vector2(1.2,-2))
+	var hp:float=s.hp
+	for j in 240:
+		a.advance(f,.05)
+		a.combat.step(.05)
+		if s.hp<hp:break
+	check(s.hp<hp and h.rect(h.first(0)).has_point(f.p),"strider finds opening around corner and enters")
+	if s.hp==hp:print("strider ",f.p," goal ",f.target)
+	a.finish(false)
+	g.set_process(true)
+	await stand(Vector2(-9.8,0),-90.,-12.)
+	g.message_timer=0.
+	await show("wreck")
+	var chest:int=s.kit[2]
+	await stand(Vector2(-6.8,-1),-90.,-4.)
+	check(s.kit[2]==chest+1 and s.drops.size()==1,"walk over chest module")
+	await stand(Vector2(-5.2,.9),-90.,-4.)
+	check(s.kit[5]==1 and s.drops.is_empty(),"recover empty aquarium")
+	await stand(Vector2(-6,0),-90.,0.)
+	key(KEY_2)
+	key(KEY_Z)
+	g.menu.inventory.activate("tool0")
+	await frames(4)
+	check(g.hands.current==2 and h.outline.visible,"laser targets breach")
+	mouse(true)
+	mouse(false)
+	await frames(8)
+	check(h.first(0).walls[3]==0 and not h.unsafe(Vector2(-2,0)),"seal structure")
+	key(KEY_ESCAPE)
+	key(KEY_3)
+	h.hit_wall(h.first(0),3,45)
+	await frames(6)
+	check("55 / 100" in g.prompt.text,"printer reports durability")
+	key(KEY_Z)
+	g.menu.inventory.activate("tool4")
+	await frames(20)
+	await show("repair-aim")
+	h.apply_tool()
+	h.apply_tool()
+	check(h.loss(h.first(0))==0 and s.patches==0,"one kit only")
+	h.cancel()
+	g.menu.open("trade")
+	g.menu.act("shop_tab",1)
+	g.menu.act("patch",0)
+	check(s.patches==0 and g.menu.pending!=null,"kit confirmation")
+	g.menu.act("patch",0)
+	check(s.patches==1 and s.money==4,"purchase kit")
+	g.close_panel()
+	g.menu.open("sleep",3)
+	g.menu.act("sleep")
+	check(a.scene_mode,"safe to sleep again")
+	if "--save-test" in OS.get_cmdline_user_args():g.erase_save()
+	print("TEST ERRORS ",errors)
+	quit(errors)
