@@ -120,7 +120,7 @@ func activate(key:String):
 				refresh(true)
 			"journal":menu.open("journal")
 			"exit":finish()
-			"undo":menu.act("undo")
+			"undo","redo":menu.act(key)
 			"use":use_item()
 			"lock":menu.act("lock",items[pick].id)
 			"free":
@@ -360,6 +360,8 @@ func _draw():
 	shortcuts(g,368,610,hover)
 	for j in 6:zones["slot"+str(j+1)]=Rect2(368+j*76,610,68,68)
 	if printing:
-		if not g.home.undo_info.is_empty():btn("undo",Rect2(933,622,227,44),"撤销上次编辑   Ctrl+Z")
+		var history=g.home.history
+		if not history.past.is_empty():btn("undo",Rect2(914,606,246,36),"撤销 · "+history.past.back().label+"   Ctrl+Z")
+		if not history.future.is_empty():btn("redo",Rect2(914,648,246,36),"重做 · "+history.future.back().label+"   Ctrl+Y")
 	else:btn("journal",Rect2(933,622,227,44),"J   钓鱼图鉴    %d / %d"%[g.s.best.size()-g.s.best.count(0.),g.school.FISH.size()])
 	if hover>=0:title(830,650,g.hands.LABELS[hover+1],15,GOLD)

@@ -565,12 +565,12 @@ func act(code:String,arg:=-1):
 		"calm":
 			s.calm=not s.calm
 			if s.calm and g.life.raid>=0.:g.life.finish(false)
-		"place","undo":
+		"place","undo","redo":
 			g.close_panel()
 			if code=="place":
 				g.hands.equip(3,false)
 				kit.begin(arg)
-			else:kit.undo()
+			else:kit.replay(code=="redo")
 			return
 		"alarm":wake=posmod(wake+arg,1440)
 		"off":s.alarm=-1.
@@ -638,21 +638,21 @@ func act(code:String,arg:=-1):
 		"batch":
 			if mode!="store" or not item or item.k!=2:return
 			var count:=transfer_batch(item)
-			if count:kit.render_all()
+			if count:kit.refresh_furniture(item)
 			receipt=("已取回" if withdrawing else "已存入")+" %d 条鱼    ·    已跳过锁定的鱼"%count
 		"take":
 			if s.bag.size()>=s.capacity:
 				warn("背包已满")
 				return
 			s.bag.append(item.stored.pop_at(arg))
-			kit.render_all()
+			kit.refresh_furniture(item)
 		"lock":s.bag[arg].locked=not s.bag[arg].locked
 		"put":
 			if item.stored.size()>=(4 if item.k==5 else 30):
 				warn("已放满")
 				return
 			item.stored.append(s.bag.pop_at(arg))
-			kit.render_all()
+			kit.refresh_furniture(item)
 		"cancel_risk":
 			risky_fish=null
 			fill()

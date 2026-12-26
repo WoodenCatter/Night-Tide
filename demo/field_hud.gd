@@ -1,11 +1,15 @@
 extends "res://demo/item_art.gd"
 var g
 var last:=[]
+var sync_sequence:=-1
 func sync(game,viewport:Vector2):
 	g=game
 	size=viewport
 	face=g.font
 	var s=g.s
+	if g.home.debug_build and (g.home.chosen>=0 or sync_sequence!=g.home.syncer.sequence):
+		sync_sequence=g.home.syncer.sequence
+		queue_redraw()
 	var snapshot:=[size,g.sea.state.afloat,g.sea.state.port,g.day(),g.time_text(),ceili(s.hp),ceili(s.food),ceili(g.energy()),g.hands.current,g.hands.use_progress,s.issued,g.has_laser(),s.caught,s.meals,s.med,s.bait,s.supply[s.bait],s.rod,g.school.state,g.school.observing,g.school.landed_timer,g.school.release_time,g.home.chosen,s.kit[g.home.chosen] if g.home.chosen>=0 else 0,g.home.moving_rooms,g.home.why,g.home.tool,s.patches,g.home.held,g.home.finish,g.home.table_id,g.seat.active,g.seat.fast,g.seat.quiet,g.home.anchored,g.home.turn,g.home.snapped_room,g.life.raid>=0.,g.life.combat.hurt>0.]
 	if snapshot!=last or g.school.observing or g.sea.state.afloat or g.sea.far_island() or g.school.state or g.hands.current==2 or g.life.raid>=0. or g.life.combat.hurt>0. or g.life.combat.confirmed>0.:
 		last=snapshot
@@ -155,6 +159,7 @@ func _draw():
 	elif rod.state==rod.REEL:
 		reel_gauge(rod)
 
+	if g.hands.current==3 and g.home.debug_build:sync_inspector(g.home.syncer)
 	if g.home.tool>=0 or (g.hands.current==3 and (not g.induction.visible or g.home.chosen>=0)):
 		var b=g.home
 		var moving:bool=b.held>=0
@@ -179,6 +184,7 @@ func _draw():
 		var top:=h*.46-90
 		shade(Rect2(size.x-552,top-132,552,338+rows.size()*36),Vector2(1,.5),Vector2(.5,.5),.88)
 		if b.moving_rooms>0:floor_plan(b,Vector2(pos+96,top-62))
+		if b.debug_build and b.chosen>=0 and b.inspected:build_inspector(b)
 		readout(pos+18,top+33,name_text,18,180,HORIZONTAL_ALIGNMENT_LEFT,MINT)
 		stroke(pos+16,top+47,pos+176,top+47,"44717c",1)
 		for i in rows.size():
@@ -187,6 +193,71 @@ func _draw():
 			title(pos+16,yy+18,rows[i][0],14,WHITE,46,HORIZONTAL_ALIGNMENT_CENTER)
 			readout(pos+76,yy+19,rows[i][1],16,138)
 			if rows[i][0]=="C":rect(pos+161,yy+6,14,14,b.Furnishings.TRIM[b.finish])
+
+func sync_inspector(s):
+	var y:=roundf(size.y-260.)
+	plate(Rect2(32,y,242,123),"091f30ef","417080")
+	var mode:String={"idle":"未改","patch":"局部","full":"重建"}[s.grid_mode]
+	title(48,y+23,"全量重建" if s.full_sync else "上次增量更新",15,MINT)
+	title(150,y+23,"%.3f ms"%(s.elapsed_us/1000.),14,WHITE,108,HORIZONTAL_ALIGNMENT_RIGHT)
+	title(48,y+48,"复用 %d    新增 %d    移除 %d"%[s.reused,s.created,s.removed],14,WHITE)
+	title(48,y+70,"移动 %d    墙面 %d    外观 %d"%[s.moved,s.faces,s.visuals],14,WHITE)
+	title(48,y+92,"寻路网格  "+mode,13,SOFT_BLUE)
+	title(174,y+92,"F3   收起",13,SOFT_BLUE,84,HORIZONTAL_ALIGNMENT_RIGHT)
+	var history=g.home.history
+	title(48,y+112,"可撤销 %d    可重做 %d"%[history.past.size(),history.future.size()],13,MINT)
+
+func build_inspector(b):
+	var index=b.inspected
+	var id:int=b.held if b.held>=0 else g.s.next
+	var y:=roundf(size.y-577.)
+	var origin:=Vector2(48,y+49)
+	var scale_px:=6.
+	var lot:Rect2=b.LOT
+	var tint:String=MINT if b.why.is_empty() else RED
+	plate(Rect2(32,y,242,310),"091f30ef","417080")
+	title(48,y+26,"建造分析",16,WHITE)
+	title(161,y+26,"预览",13,SOFT_BLUE,97,HORIZONTAL_ALIGNMENT_RIGHT)
+	plate(Rect2(origin,lot.size*scale_px),"102f42","417080")
+	var zero:=origin-lot.position*scale_px
+	var focus:=Rect2()
+	for it in b.candidate:
+		if it.id==id:focus=b.rect(it)
+	var cells:=Rect2(b.LayoutIndex.cells(focus.grow(b.LayoutIndex.CLEARANCE)))
+	var region:=Rect2(cells.position*b.LayoutIndex.CELL,cells.size*b.LayoutIndex.CELL).intersection(lot)
+	if region.has_area():plate(Rect2(zero+region.position*scale_px,region.size*scale_px),"ffc26932")
+	for x in range(-22,12,2):
+		var px:=zero.x+x*scale_px
+		stroke(px,origin.y,px,origin.y+180,"345367",1)
+	for z in range(-14,16,2):
+		var py:=zero.y+z*scale_px
+		stroke(origin.x,py,origin.x+210,py,"345367",1)
+	for it in b.candidate:
+		if it.id==id:continue
+		var r:Rect2=b.rect(it).intersection(lot)
+		if not r.has_area():continue
+		var color:String=GOLD if b.inspected_ids.has(it.id) else "88a9bd"
+		var area:=Rect2(zero+r.position*scale_px,r.size*scale_px)
+		if it.k==0:draw_rect(area,Color(color),false,1.)
+		else:plate(area,color)
+	for room in index.rooms.values():
+		for face in index.sides[room.id]:
+			if face.style not in [1,3]:continue
+			if face.near and room.id>face.near.id:continue
+			var end:Vector2=face.near.p if face.near else face.wall.get_center()
+			if not lot.has_point(room.p) or not lot.has_point(end):continue
+			draw_line(zero+room.p*scale_px,zero+end*scale_px,Color(MINT),1.5)
+			if not face.near:dot((zero+end*scale_px).x,(zero+end*scale_px).y,2.,MINT)
+	focus=focus.intersection(lot)
+	if focus.has_area():
+		var center:=zero+focus.get_center()*scale_px
+		plate(Rect2(zero+focus.position*scale_px,focus.size*scale_px),tint+"55",tint)
+		draw_arc(center,5.,0.,TAU,18,Color(tint),1.5)
+	title(48,y+251,"邻近 %d / %d"%[b.inspected_ids.size(),maxi(0,b.candidate.size()-1)],14,GOLD)
+	title(147,y+251,"通路 %d   出口 %d"%[index.edge_count,index.exits.size()],13,MINT,111,HORIZONTAL_ALIGNMENT_RIGHT)
+	var mode:String="局部" if b.local_check else "全量"
+	title(48,y+275,mode+"校验"+("  ·  已复用" if b.reused else ""),14,WHITE)
+	title(48,y+296,"上次计算   %.3f ms"%(b.last_us/1000.),14,SOFT_BLUE)
 
 # Keep the entire moving footprint readable when one wing is out of view.
 func floor_plan(b,center:Vector2):

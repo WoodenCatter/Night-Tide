@@ -22,6 +22,9 @@ func run():
 	await stand(Vector2(-6,5),0,-18.)
 	s.kit[0]=2
 	h.begin(0)
+	key(KEY_F3)
+	await frames(2)
+	check(h.debug_build and h.inspected.edge_count==1,"F3 shows proposed connection")
 	check(h.snapped_room and h.auto_open and h.why=="","chest next to proposed door enables open connection")
 	await show("auto-join")
 	h.place()
@@ -69,6 +72,11 @@ func run():
 	s.kit[9]=2
 	await stand(Vector2(4,7),0.,-31.)
 	h.begin(9)
+	await frames(3)
+	check(h.local_check and h.inspected!=null,"F3 furniture query")
+	await show("build-index")
+	key(KEY_F3)
+	check(not h.debug_build,"close building inspector")
 	h.cycle_finish()
 	key(KEY_R)
 	h.place()

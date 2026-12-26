@@ -164,7 +164,6 @@ func damage_home():
 	var room=g.home.first(0)
 	if room:
 		g.home.mark_exterior()
-		g.home.render_all()
 
 func dawn():
 	g.s.clock=1830.
@@ -365,7 +364,7 @@ func strike(f):
 			if tower.get("dents",0)>=Sentry.LIMIT:return
 			tower.dents=mini(Sentry.LIMIT,tower.get("dents",0)+1)
 			if tower.dents==Sentry.LIMIT:
-				g.home.objects[tower.id].get_node("Pivot").rotation.x=.48
+				g.home.refresh_furniture(tower)
 				g.note("炮台离线   ·   潮鸣平息后用修补套件修复")
 	f.anger-=1
 	f.think=0.

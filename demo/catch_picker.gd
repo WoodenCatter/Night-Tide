@@ -251,7 +251,7 @@ func commit():
 			menu.g.receipts.gain("bait"+str(b),rod.BAIT[b],yield_by_bait[b])
 			if yield_by_bait[b]:results.append("%s × %d"%[rod.BAIT[b],yield_by_bait[b]])
 		receipt="已制作    "+"    ".join(results)
-	else:menu.g.home.render_all()
+	else:menu.g.home.refresh_furniture(item)
 	menu.g.tone(552.,.08)
 	menu.g.save_game()
 	back()

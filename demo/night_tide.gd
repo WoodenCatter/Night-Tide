@@ -101,7 +101,6 @@ func _ready() -> void:
 		eyes.look_at(life.host.global_position+Vector3.UP*1.38)
 	if day()>1 and not s.taught and home.claw_mark().is_empty():
 		home.mark_exterior()
-		home.render_all()
 	if loaded and trip.has("position"):
 		body.position=trip.position
 		eyes.rotation=trip.look
@@ -192,6 +191,7 @@ func restore()->bool:
 		if not file:continue
 		var loaded=file.get_var()
 		if loaded is Dictionary and loaded.get("version")==1:
+			home.history.clear()
 			s.merge(loaded,true)
 			normalize_modules()
 			if active:sea.restore_voyage()
@@ -496,7 +496,7 @@ func interact():
 				menu.book.select_kind(home.rack_slot(item))
 			3:
 				item.lit=not item.get("lit",true)
-				home.render_all()
+				home.refresh_furniture(item)
 				tone(440,.05)
 				save_game()
 		return
@@ -514,6 +514,12 @@ func _unhandled_input(event:InputEvent):
 		return
 	var key:=0
 	if event is InputEventKey and event.pressed and not event.echo:key=event.keycode
+	if key in [KEY_Z,KEY_Y] and event.ctrl_pressed:
+		if menu.visible:
+			if menu.mode=="print":menu.act("redo" if key==KEY_Y else "undo")
+		elif s.issued and not in_map and not seat.active and not hands.consuming and not school.state:
+			home.replay(key==KEY_Y)
+		return
 	if event is InputEventKey and not event.pressed:
 		if event.keycode==KEY_C:school.observing=false
 		if event.keycode==KEY_SPACE:seat.fast=false
@@ -583,6 +589,10 @@ func _unhandled_input(event:InputEvent):
 			else:hands.use()
 		return
 	if not key:return
+	if key==KEY_F3 and hands.current==3:
+		home.debug_build=not home.debug_build
+		belt.queue_redraw()
+		return
 	if key==KEY_H and not s.taught:
 		s.guidance=not s.get("guidance",true)
 		note("入职指引已开启" if s.guidance else "入职指引已收起   ·   H 重新开启")
@@ -678,8 +688,7 @@ func _unhandled_input(event:InputEvent):
 				menu.open("print")
 		KEY_Z:
 			if life.raid>=0.:return
-			if event.ctrl_pressed:home.undo()
-			elif hands.current in [2,3]:
+			if hands.current in [2,3]:
 				life.combat.held=false
 				menu.open("print")
 
