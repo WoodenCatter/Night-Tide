@@ -115,7 +115,7 @@ func run():
 	await snap_page("sell","market")
 	await snap_page("pause","pause")
 	check(m.shell.visible,"pause panel visible")
-	await snap_page("restart","reset")
+	check(m.footer.get_child(-1).text=="保存并返回主界面","pause returns to title without resetting")
 	await press_button(m.close_button)
 	check(not m.visible,"close action")
 	await snap_page("bag","cargo")

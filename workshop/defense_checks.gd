@@ -91,7 +91,7 @@ func run():
 	s.assault=st
 	a.begin_raid(true)
 	check(a.foes.size()==2 and a.tide_end==until and a.next_wave==16.,"restore wave in progress")
-	var expected:int=ceili((a.tide_end-10.)/6.)*2
+	var expected:int=ceili((a.tide_end-10.)/6.)+1
 	while a.raid<until:a.patrol(.05)
 	print("duration ",until," expected ",expected)
 	check(a.next_wave>=until and a.raid>=0. and not a.foes.is_empty(),"stop spawning with survivors")

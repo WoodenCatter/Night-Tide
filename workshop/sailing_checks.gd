@@ -2,7 +2,10 @@ extends "res://workshop/playthrough.gd"
 
 func run():
 	shots="--screens" in OS.get_cmdline_user_args()
+	seed(17019)
 	g=load("res://demo/night_tide.tscn").instantiate()
+	# Keep passing visitors at the Gull Rock test cast reproducible.
+	g.s.market_seed=17019
 	root.add_child(g)
 	current_scene=g
 	if not g.test_mode:

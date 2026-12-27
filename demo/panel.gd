@@ -113,7 +113,7 @@ func button(parent,value:String,code:String,arg:=-1,hot:=false):
 	node.add_theme_font_override("font",g.font)
 	node.add_theme_font_size_override("font_size",16)
 	var kind:="hot" if hot else ""
-	if code in ["release","reset","risk","eat_risk"]:kind="danger"
+	if code in ["release","risk","eat_risk"]:kind="danger"
 	var width:=0
 	if parent==footer:width=180
 	elif code in ["claim","buy","boat","patch","module","take","put","cook","bait","risk"]:width=COLUMNS[-1]
@@ -372,31 +372,23 @@ func fill(reset:=false):
 				trial_buttons()
 				if not g.life.outer_raid and g.trial.layout!=g.trial.WRECK:button(list,"模拟外墙缺口","trial_breach")
 				button(list,"结束测试并恢复进度","end_trial")
-				section("左键射击    E 开关门    F4 群体分析与围攻路线")
-				section("切换规则、布局或数量会重开测试。结束后恢复原基地。")
 				return
-			page("暂停值班","PAUSE","游戏选项","入职练习中，练习进度不保存" if g.practice else "物品变动和日常进度会自动保存")
+			page("暂停值班","PAUSE","游戏选项","练习进度不保存" if g.practice else "%s模式   ·   %s"%[g.Slots.MODES[s.mode],s.get("slot_name","原有存档")])
 			var actions=HBoxContainer.new()
 			actions.add_theme_constant_override("separation",10)
 			list.add_child(actions)
 			var resume=button(actions,"继续值班","close",-1,true)
-			var save=button(actions,"结束练习，返回原存档" if g.practice else "手动保存","practice" if g.practice else "save")
+			var save=button(actions,"结束练习" if g.practice else "手动保存","practice" if g.practice else "save")
 			for action in [resume,save]:
 				action.custom_minimum_size.y=48
 				action.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			button(top_actions,"测试   +1,000 CR","test_credit")
 			trial_buttons()
-			button(list,"和平模式    "+("开启  ·  跳过夜袭" if s.calm else "关闭  ·  日落时有潮鸣"),"calm")
+			if s.mode==0:button(list,"和平模式    "+("开" if s.calm else "关"),"calm")
 			button(list,"返回起降坪","rescue")
-			section("WASD 行走    Shift 跑    空格跳跃    E 交互    3 打印枪    Z 目录    M 地图")
-			section("1 鱼竿    2 激光器    4 口粮    5 急救包    6 换饵    Tab 背包    J 图鉴")
 			if not g.practice:
 				button(footer,"重温入职","practice",-1,true)
-				button(footer,"重新开始…","restart")
-		"restart":
-			page("重新开始","RESET","确认重开","可按 Esc 取消")
-			section("新的第一天会替换当前的本地试玩进度。")
-			button(footer,"确认重新开始","reset")
+				button(footer,"保存并返回主界面","title")
 		"store":catch_list(item)
 		"sell","pick":
 			art.hide()
@@ -552,8 +544,8 @@ func act(code:String,arg:=-1):
 			fill()
 			return
 		"save":
-			g.save_game()
-			note("已保存   ·   "+g.time_text(),Frame.MINT)
+			if g.save_game():note("已保存   ·   "+g.time_text(),Frame.MINT)
+			else:warn("未能保存，请检查本地磁盘")
 			return
 		"bag":
 			if mode=="journal" and book.from_bag:
@@ -581,16 +573,14 @@ func act(code:String,arg:=-1):
 			open("sell")
 			picker.choose_group()
 			return
-		"restart","trade","journal","sell","pick":
+		"trade","journal","sell","pick":
 			open(code,ident)
 			return
 		"practice":
 			if mode=="pause":g.switch_practice()
 			return
-		"reset":
-			if g.practice:return
-			g.erase_save()
-			g.get_tree().reload_current_scene()
+		"title":
+			if mode=="pause" and not g.practice and not g.trial.active:g.return_to_title()
 			return
 		"rescue":
 			g.close_panel()
@@ -641,6 +631,7 @@ func act(code:String,arg:=-1):
 			s.money+=1000
 			receipt="测试金币已到账    ·    余额 %d CR"%s.money
 		"calm":
+			if s.mode!=0:return
 			s.calm=not s.calm
 			if s.calm and g.life.raid>=0.:g.life.finish(false)
 		"place","undo","redo":

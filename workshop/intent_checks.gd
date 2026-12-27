@@ -29,7 +29,9 @@ func run():
 	a.patrol(.01)
 	for enemy in a.foes:
 		check(g.land.height(enemy.origin)<=-.32,"water return for northern lane")
-	check(a.foes.size()==3 and a.next_wave==15.,"combat batch")
+	check(a.foes.size()==1 and a.pending_landings.size()==2 and a.next_wave==15.,"staggered combat batch")
+	a.patrol(2.6)
+	check(a.foes.size()==3 and a.pending_landings.is_empty(),"three land over time")
 	key(KEY_ESCAPE)
 	await show("intent-running")
 	g.menu.act("trial_profile",0)

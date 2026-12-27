@@ -102,7 +102,11 @@ godot --headless --path . --fixed-fps 60 --script res://workshop/thread_checks.g
 
 1. 克隆仓库，或通过 GitHub 的 **Code → Download ZIP** 下载并解压。
 2. 在 Godot 项目管理器中导入根目录的 [project.godot](project.godot)，等待首次资源导入完成。工程在编辑器中显示为 `down-down`。
-3. 按 **F5** 运行[主场景](demo/night_tide.tscn)。靠近公司专员，瞄准后按 **E** 交谈，领取第一批装备。
+3. 按 **F5** 进入[主界面](demo/title.tscn)。选择「新游戏」，点击模式图片右上角的「？」查看介绍。选好模式、名称和种子后登岛。靠近公司专员，瞄准后按 **E** 交谈，领取第一批装备。
+
+「继续游戏」按最近保存时间列出进度。点击存档进入游戏，右侧「设置」可以查看种子、改名或确认删除。旧单档 `user://night-tide-01.save` 原地保留，按休闲模式读取，沿用原和平开关。新档写入 `user://night-tide-slots/`，同名也各自独立。按 **Esc** 可手动保存、重温入职或保存并返回主界面。直接用 **F6** 运行岛屿场景仅供练习，不保存。
+
+模式随存档固定。仅休闲模式可在建档时或暂停菜单中开启和平，跳过岸上夜袭和海袭。白天的外海毒雾仍然存在。种子用于商人、部分鱼群的过境窗口和岸上潮鸣，七座岛的位置固定。
 
 ```bash
 git clone https://github.com/WoodenCatter/Night-Tide.git
@@ -123,7 +127,7 @@ git clone https://github.com/WoodenCatter/Night-Tide.git
 
 ## 涉岸体群体测试
 
-在岛上按 `Esc`，先选「休闲 · 5 击」或「战斗 · 持续」，再选 3、10、30、50 只或「完整潮鸣」。两套配置仅在测试中切换，正常夜袭采用休闲规则，和平模式跳过夜袭。测试默认沿用当前基地，临时补满生命并装备激光器。主动结束、战败或怪群清空都会恢复测试前的进度。航行和正常潮鸣期间无法启动测试。
+在岛上按 `Esc`，先选「休闲 · 5 击」或「战斗 · 持续」，再选 3、10、30、50 只或「完整潮鸣」。切换测试规则不会改变存档模式。测试默认沿用当前基地，临时补满生命并装备激光器。主动结束、战败或怪群清空都会恢复测试前的进度。航行和正常潮鸣期间无法启动测试。
 
 主岛还可以在选择数量前切换临时布局，自动打开群体分析。推荐选择「战斗 · 持续」和 10 只，按 `Esc` 切换布局，按 `F4` 隐藏或显示路线。切换会按原数量重新生成怪群。
 
@@ -135,8 +139,10 @@ git clone https://github.com/WoodenCatter/Night-Tide.git
 
 | [夜袭配置](demo/raid_rules.gd) | 每批数量 | 间隔 | 出怪时长 | 撤退条件 |
 | --- | ---: | ---: | ---: | --- |
-| [休闲](demo/leisure_raid.tres) | 2 | 6 秒 | 12–24 秒 | 5 次有效攻击后撤退。停止增援后，长时间未能攻击的个体也会撤退。 |
-| [战斗](demo/combat_raid.tres) | 3 | 5 秒 | 20–45 秒 | 停止增援后仍会追击，直至被消灭或测试结束。 |
+| [休闲](demo/leisure_raid.tres) | 首批 2，之后 1 | 6 秒 | 12–24 秒 | 5 次有效攻击后撤退。停止增援后，长时间未能攻击的个体也会撤退。 |
+| [战斗](demo/combat_raid.tres) | 3，第 4 天起交替 3、4 | 5 秒 | 第 2 天 20–25 秒，此后 20–45 秒 | 停止增援后仍会追击，清场或战败后结束。 |
+
+两种模式都有 10 秒预警。战斗模式同批敌人间隔 0.45–1.24 秒登陆，增援时间结束即停止派出，最后一批可能不满员。读档会接续尚未登陆的个体。岸上战败后回到双鳍岛，保留物品与货币，已经造成的建筑损伤仍在。
 
 [涉岸体状态机](demo/shore_intent.gd)控制追击、蓄力、平复和返海。眼睛与鳍边亮红时有攻击性，转蓝后炮台停止瞄准，玩家射击命中可再次激怒它。单次伤害 10，满耐久的外墙承受 30 击，炮台承受 15 击。同一间舱同时破损两面外墙才会坍塌。战后按 `Z` 选择修补套件，瞄准破损位置恢复原有门窗，每面消耗一份。[自动化场景](workshop/intent_checks.gd)验证规则切换、逐面修复和撤退中读档。
 
@@ -165,7 +171,7 @@ godot --headless --path . --import
 godot --headless --path . --fixed-fps 60 --script res://workshop/playthrough.gd -- --demo-test --save-test
 ```
 
-`--demo-test` 使用独立测试存档。运行结束时检查控制台是否输出 `TEST ERRORS 0`。要单独验证某项机制，可以将脚本路径换成 [食物网交互](workshop/web_checks.gd)、[过境与存档](workshop/migration_checks.gd)、[整栋搬迁](workshop/relocation_checks.gd)、[桌面摆放与组合旋转](workshop/tabletop_checks.gd)、[破墙寻路](workshop/breach_checks.gd) 或 [跨岛航行](workshop/reaches_checks.gd)。
+`--demo-test` 使用独立测试存档。运行结束时检查控制台是否输出 `TEST ERRORS 0`。要单独验证某项机制，可以将脚本路径换成 [主菜单与多存档](workshop/title_checks.gd)、[夜袭数量与定点射击模拟](workshop/mode_checks.gd)、[食物网交互](workshop/web_checks.gd)、[过境与存档](workshop/migration_checks.gd)、[整栋搬迁](workshop/relocation_checks.gd)、[桌面摆放与组合旋转](workshop/tabletop_checks.gd)、[破墙寻路](workshop/breach_checks.gd) 或 [跨岛航行](workshop/reaches_checks.gd)。主菜单测试需同时传入 `--save-test`。
 
 [鱼群更新基准](workshop/feeding_bench.gd)在七座岛与一处外海逐点取样，同步报告可见个体峰值及更新耗时。
 

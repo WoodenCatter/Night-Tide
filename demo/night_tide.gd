@@ -1,6 +1,7 @@
 extends "res://island/twinfin.gd"
 
-var save_file:="user://night-tide-01.save"
+const Slots=preload("res://demo/save_slots.gd")
+var save_file:=""
 const Home=preload("res://demo/home.gd")
 const School=preload("res://demo/school.gd")
 const Life=preload("res://demo/life.gd")
@@ -16,14 +17,7 @@ var life=Life.new()
 var rover=preload("res://demo/rover.gd").new()
 var menu=Menu.new()
 var dialogue=preload("res://demo/dialogue.gd").new()
-var s:Dictionary={
-	"mods":[false,false,false],"market_seed":Time.get_ticks_usec(),"market_day":2,
-	"version":1,"clock":900.,"hp":100.,"food":88.,"fatigue":30.,"money":6,
-	"meals":2,"med":1,"bag":[],"homes":[],"kit":[1,1,1,1,1,0,0,0,0],
-	"drops":[],"patches":1,"next":1,"supply":[1,12,0,0],"bait":1,"caught":0,"best":[0.,0.,0.,0.],
-	"pool_entries":{},"pool_offset":0.,"wild_taken":{},"gold_windows":{},"gold_count":{},"sightings":{},"records":[{},{},{},{}],"tracked":-1,
-	"claim":0,"taught":false,"last_tide":1,"alarm":-1.,"rod":false,"capacity":24,"calm":false
-}
+var s:Dictionary=Slots.initial_state()
 var test_mode:=false
 var practice:=false
 var trial=preload("res://demo/raid_trial.gd").new()
@@ -63,15 +57,28 @@ func _ready() -> void:
 	test_mode="--demo-test" in OS.get_cmdline_user_args() or "--demo-proof" in OS.get_cmdline_user_args()
 	if test_mode:save_file="user://night-tide-scratch.save"
 	mute=DisplayServer.get_name()=="headless"
+	var session:Dictionary=get_tree().get_meta(Slots.SESSION,{})
+	if not session.is_empty():
+		save_file=session.path
+		get_tree().remove_meta(Slots.SESSION)
 	var trip:Dictionary=get_tree().get_meta(PRACTICE_SLOT,{})
 	practice=has_meta("crowd_lab") or trip.get("active",false)
 	var loaded:=false
 	if not practice:
 		if trip.has("progress"):
 			s=trip.progress
+			save_file=trip.path
 			get_tree().remove_meta(PRACTICE_SLOT)
 			loaded=true
-		else:loaded=restore()
+		elif not session.is_empty():
+			s.merge(session.progress,true)
+			loaded=true
+		elif not test_mode:
+			# F6 on the island is a preview and must never overwrite a campaign.
+			practice=true
+	if not s.has("mode"):s.mode=0
+	life.rules=life.PROFILES[s.mode]
+	trial.profile=s.mode
 	# Earlier saves already had the starter tools, and the third catch
 	# automatically included the laser. Keep both entitlements on migration.
 	if not s.has("issued"):s.issued=loaded
@@ -108,7 +115,7 @@ func _ready() -> void:
 		eyes.rotation=trip.look
 	active=true
 	update_ui()
-	if loaded:
+	if loaded and not session.get("fresh",false):
 		if s.get("raid_open",false):
 			s.last_tide=day()-1
 			life.begin_raid(true)
@@ -149,11 +156,16 @@ func time_text()->String:return format_time(s.clock)
 func switch_practice():
 	var tree:=get_tree()
 	if practice:
+		if not tree.has_meta(PRACTICE_SLOT):
+			tree.change_scene_to_file(Slots.TITLE)
+			return
 		var trip:Dictionary=tree.get_meta(PRACTICE_SLOT)
 		trip.active=false
 	else:
-		save_game()
-		tree.set_meta(PRACTICE_SLOT,{"active":true,"progress":s.duplicate(true),"position":body.position,"look":eyes.rotation})
+		if not save_game() and not test_mode:
+			menu.warn("保存失败，暂时无法进入练习")
+			return
+		tree.set_meta(PRACTICE_SLOT,{"active":true,"path":save_file,"progress":s.duplicate(true),"position":body.position,"look":eyes.rotation})
 	active=false
 	if tree.reload_current_scene()!=OK:
 		active=true
@@ -161,51 +173,41 @@ func switch_practice():
 		else:tree.remove_meta(PRACTICE_SLOT)
 		note("切换失败，请稍后重试")
 
-func save_game():
-	if trial.active or practice or not active or life.scene_mode or (test_mode and not "--save-test" in OS.get_cmdline_user_args()):return
+func save_game()->bool:
+	if trial.active or practice or not active or life.scene_mode or (test_mode and not "--save-test" in OS.get_cmdline_user_args()):return false
 	s.raid_open=life.raid>=0.
 	s.assault=life.snapshot()
-	var f:=FileAccess.open(save_file+".tmp",FileAccess.WRITE)
-	if not f:
-		note("存档写入失败，请检查本地磁盘")
-		return
-	f.store_var(s)
-	f.flush()
-	var error:=f.get_error()
-	f.close()
-	if error!=OK:
-		note("存档写入失败")
-		return
-	var dir:=DirAccess.open("user://")
-	if dir.file_exists(save_file):
-		if dir.file_exists(save_file+".bak"):dir.remove(save_file+".bak")
-		if dir.rename(save_file,save_file+".bak")!=OK:
-			note("无法更新备份，保留原存档")
-			return
-	if dir.rename(save_file+".tmp",save_file)!=OK:note("存档写入失败")
+	s.saved_at=int(Time.get_unix_time_from_system())
 	save_timer=0.
+	if not Slots.write(save_file,s):
+		note("存档写入失败，请检查本地磁盘")
+		return false
+	return true
+
+func return_to_title():
+	if not save_game():
+		menu.warn("保存失败，仍留在当前游戏")
+		return
+	active=false
+	if get_tree().change_scene_to_file(Slots.TITLE)!=OK:
+		active=true
+		menu.warn("无法打开主界面")
 
 func restore()->bool:
 	if test_mode and (not active or not "--save-test" in OS.get_cmdline_user_args()):return false
-	for path in [save_file,save_file+".bak"]:
-		if not FileAccess.file_exists(path):continue
-		var file:=FileAccess.open(path,FileAccess.READ)
-		if not file:continue
-		var loaded=file.get_var()
-		if loaded is Dictionary and loaded.get("version")==1:
-			home.history.clear()
-			s.merge(loaded,true)
-			normalize_modules()
-			if active:sea.restore_voyage()
-			return true
-	return false
+	if practice or trial.active:return false
+	var loaded:=Slots.read(save_file)
+	if loaded.is_empty():return false
+	home.history.clear()
+	s.merge(loaded,true)
+	normalize_modules()
+	if active:sea.restore_voyage()
+	return true
 
 func erase_save():
-	if practice:return
+	if practice or not test_mode:return
 	active=false
-	var dir:=DirAccess.open("user://")
-	for path in [save_file,save_file+".bak",save_file+".tmp"]:
-		if dir.file_exists(path):dir.remove(path)
+	Slots.erase(save_file)
 
 func _notification(what:int):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and active:save_game()

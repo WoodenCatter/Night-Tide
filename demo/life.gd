@@ -193,6 +193,7 @@ const PROFILES:=[preload("res://demo/leisure_raid.tres"),preload("res://demo/com
 var rules=PROFILES[0]
 var tide_end:=0.
 var next_wave:=0.
+var pending_landings:=[]
 var changed_walls:=false
 var outer_raid:=false
 
@@ -242,12 +243,14 @@ func begin_raid(resume:=false):
 	from_beach=g.day()==2 or rng.randf()<.5
 	raid=0.
 	next_wave=WARNING
-	rules=PROFILES[0]
-	tide_end=WARNING+rules.duration(rng)
+	pending_landings.clear()
+	rules=PROFILES[g.s.mode]
+	tide_end=WARNING+rules.duration(rng,g.day())
 	changed_walls=false
 	var prior:Dictionary=g.s.get("assault",{})
 	if resume and not prior.is_empty():
-		rules=PROFILES[clampi(prior.get("profile",0),0,1)]
+		rules=PROFILES[clampi(prior.get("profile",g.s.mode),0,1)]
+		pending_landings=prior.get("pending",[]).duplicate()
 		changed_walls=prior.get("damaged",false)
 		raid=prior.time
 		next_wave=prior.next
@@ -281,7 +284,8 @@ func snapshot()->Dictionary:
 		for key in Motion.SAVE_FIELDS:state[key]=f[key]
 		for key in Signals.SAVED:state[key]=f[key]
 		swimmers.append(state)
-	return {"profile":PROFILES.find(rules),"time":raid,"damaged":changed_walls,"end":tide_end,"next":next_wave,"beach":from_beach,"random":rng.state,"swimmers":swimmers}
+	return {"profile":PROFILES.find(rules),"time":raid,"damaged":changed_walls,"end":tide_end,"next":next_wave,
+		"pending":pending_landings.duplicate(),"beach":from_beach,"random":rng.state,"swimmers":swimmers}
 
 func creature(p:Vector2):
 	var f:Dictionary
@@ -323,6 +327,7 @@ func pulse():
 	combat.fire()
 
 func clear_shore():
+	pending_landings.clear()
 	for f in foes:f.node.queue_free()
 	foes.clear()
 	crowd.reset()
@@ -511,6 +516,9 @@ func strike(f):
 						g.note("在双鳍岛醒来，船已送回南岸")
 						return
 					g.safe_return()
+					clear_shore()
+					g.changed("在起降坪醒来    ·    今夜的潮鸣已平息")
+					return
 		"wall":
 			var room:Dictionary=aim.item
 			if not g.home.hit_wall(room,aim.side,Rules.DAMAGE):return
@@ -603,18 +611,25 @@ var poses:=0
 var decision_us:=0
 var motion_us:=0
 
+func land_waves():
+	while true:
+		if not pending_landings.is_empty():
+			if pending_landings.front().x>raid:return
+			var landing:Vector2=pending_landings.pop_front()
+			var swimmer=creature(landing_point(landing.y))
+			swimmer.origin=water_return(swimmer.p)
+			continue
+		if next_wave>=tide_end or raid<next_wave:return
+		var wave:=roundi((next_wave-WARNING)/rules.period)
+		pending_landings=rules.arrivals(rng,g.day(),wave,next_wave,tide_end)
+		next_wave+=rules.period
+		g.tone(136,.42)
+
 func patrol(delta:float):
 	var start:=Time.get_ticks_usec()
 	poses=0
 	raid+=delta
-	while next_wave<tide_end and raid>=next_wave:
-		var shift:=rng.randf_range(-.72,.72)
-		for i in rules.batch:
-			var lane:float=shift+(i-(rules.batch-1)*.5)*1.92
-			var swimmer=creature(landing_point(lane))
-			swimmer.origin=water_return(swimmer.p)
-		next_wave+=rules.period
-		g.tone(136,.42)
+	land_waves()
 	# Snapshot membership as well as coordinates. A returning swimmer can
 	# leave foes during decide(); all other indices must stay unchanged.
 	var batch:=foes.duplicate()

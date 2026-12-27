@@ -146,7 +146,7 @@ func start(g,amount:int,scenario:=-1)->String:
 	a.raid=a.WARNING
 	a.rng.seed=421
 	a.next_wave=INF if count else a.WARNING
-	a.tide_end=a.raid+(35. if count else a.rules.duration(a.rng))
+	a.tide_end=a.raid+(35. if count else a.rules.duration(a.rng,g.day()))
 	a.delay=0.
 	a.combat.heat=0.
 	a.combat.hurt=0.
@@ -164,7 +164,7 @@ func start(g,amount:int,scenario:=-1)->String:
 		f.origin=a.water_return(a.landing_point(sin(f.phase)*2.))
 	g.close_panel()
 	if count:g.note("已生成 %d 只涉岸体    ·    Esc 可结束测试"%points.size())
-	else:g.note("%s潮鸣    ·    每 %d 秒登陆 %d 只"%[a.rules.title,a.rules.period,a.rules.batch])
+	else:g.note("%s潮鸣    ·    每 %d 秒一波"%[a.rules.title,a.rules.period])
 	return ""
 
 # Open the exterior face closest to the first attacker, preferring

@@ -98,7 +98,7 @@ func run():
 	key(KEY_E)
 	check(not sea.state.afloat,"cannot board during a wave")
 	for i in 210:a.patrol(1./30.)
-	check(a.foes.size()>=4,"periodic reinforcements")
+	check(a.foes.size()==3,"one leisure reinforcement after first pair")
 	for i in 150:
 		if a.foes[0].p.distance_to(g.xy())<5.:break
 		a.patrol(1./30.)
