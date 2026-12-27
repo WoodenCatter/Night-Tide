@@ -11,6 +11,7 @@ func sync(game,viewport:Vector2):
 		sync_sequence=g.home.syncer.sequence
 		queue_redraw()
 	var snapshot:=[size,g.sea.state.afloat,g.sea.state.port,g.day(),g.time_text(),ceili(s.hp),ceili(s.food),ceili(g.energy()),g.hands.current,g.hands.use_progress,s.issued,g.has_laser(),s.caught,s.meals,s.med,s.bait,s.supply[s.bait],s.rod,g.school.state,g.school.observing,g.school.landed_timer,g.school.release_time,g.home.chosen,s.kit[g.home.chosen] if g.home.chosen>=0 else 0,g.home.moving_rooms,g.home.why,g.home.tool,s.patches,g.home.held,g.home.finish,g.home.table_id,g.seat.active,g.seat.fast,g.seat.quiet,g.home.anchored,g.home.turn,g.home.snapped_room,g.life.raid>=0.,g.life.combat.hurt>0.]
+	snapshot.append_array([g.home.fine,g.home.free_place,g.home.snap_hint,g.home.support])
 	if snapshot!=last or g.school.observing or g.sea.state.afloat or g.sea.far_island() or g.school.state or g.hands.current==2 or g.life.raid>=0. or g.life.combat.hurt>0. or g.life.combat.confirmed>0.:
 		last=snapshot
 		queue_redraw()
@@ -159,7 +160,8 @@ func _draw():
 	elif rod.state==rod.REEL:
 		reel_gauge(rod)
 
-	if g.hands.current==3 and g.home.debug_build:sync_inspector(g.home.syncer)
+	if g.life.debug_ai:shore_inspector(g.life)
+	elif g.hands.current==3 and g.home.debug_build:sync_inspector(g.home.syncer)
 	if g.home.tool>=0 or (g.hands.current==3 and (not g.induction.visible or g.home.chosen>=0)):
 		var b=g.home
 		var moving:bool=b.held>=0
@@ -171,28 +173,113 @@ func _draw():
 		elif b.chosen<0:
 			rows=[["左键","选择物件"],["Z","打印目录"],["右键","收起"]]
 		else:
-			name_text=b.NAMES[b.chosen]+"    "+str(b.turn*90)+"°"
+			name_text=b.NAMES[b.chosen]+"    "+str(b.turn*90+b.fine)+"°"
 			if not moving:name_text+="   ×%d"%g.s.kit[b.chosen]
-			elif b.chosen==0:name_text="整栋搬迁   ·   %d 间"%b.moving_rooms
+			elif b.chosen==0:name_text=("原地旋转" if b.anchored else "整栋搬迁")+"   %d 间   %d°"%[b.moving_rooms,b.turn*90]
+			if b.support>=0:name_text=("台灯" if b.chosen==3 else "桌面盆栽")+"    %d°"%(b.turn*90+b.fine)
 			rows=[["左键","确认换色" if b.confirming_finish() else ("确认移动" if b.held>=0 else "放置")],["R","换边" if b.table_id>=0 else "旋转"]]
-			if b.chosen>0:rows.append(["C","换色  "+b.FINISHES[b.finish]])
+			if b.chosen==0:
+				if b.anchored:rows[0][1]="确认旋转"
+				rows[1]=["滚轮","双向旋转 90°"]
+				rows.append(["R","转动 90°"])
+			if b.chosen>0:
+				if b.table_id<0:
+					rows.append(["滚轮","旋转 5°"])
+					rows.append(["Shift + 滚轮","微调 1°"])
+					rows.append(["G","自由摆放" if b.free_place else ("桌面吸附 5 cm" if b.support>=0 else "吸附 10 cm")])
+				rows.append(["C","换色  "+b.FINISHES[b.finish]])
 			if b.chosen==b.CHAIR:rows.append(["X","解除对齐" if b.table_id>=0 else "对齐圆桌"])
-			if moving:rows.append(["T","回收此空舱" if b.chosen==0 else "收回模块"])
+			if moving and b.cargo.is_empty():rows.append(["T","回收此空舱" if b.chosen==0 else "收回模块"])
 			if b.snapped_room:rows.append(["X","直接联通"])
 			rows.append(["右键","取消选择"])
-		var pos:=size.x-217
-		var top:=h*.46-90
+		var pos:=size.x-271
+		var step:=clampf((h-175.)/maxi(1,rows.size()),28.,35.)
+		var top:=minf(h*.46-90,h-105-rows.size()*step)
 		shade(Rect2(size.x-552,top-132,552,338+rows.size()*36),Vector2(1,.5),Vector2(.5,.5),.88)
-		if b.moving_rooms>0:floor_plan(b,Vector2(pos+96,top-62))
+		if b.chosen==0:floor_plan(b,Vector2(pos+122,top-62))
 		if b.debug_build and b.chosen>=0 and b.inspected:build_inspector(b)
-		readout(pos+18,top+33,name_text,18,180,HORIZONTAL_ALIGNMENT_LEFT,MINT)
-		stroke(pos+16,top+47,pos+176,top+47,"44717c",1)
+		readout(pos+18,top+33,name_text,18,218,HORIZONTAL_ALIGNMENT_LEFT,MINT)
+		stroke(pos+16,top+47,pos+238,top+47,"44717c",1)
 		for i in rows.size():
-			var yy:=top+57+36*i
-			plate(Rect2(pos+16,yy,46,26),"18394ebd","d9fdf385")
-			title(pos+16,yy+18,rows[i][0],14,WHITE,46,HORIZONTAL_ALIGNMENT_CENTER)
-			readout(pos+76,yy+19,rows[i][1],16,138)
-			if rows[i][0]=="C":rect(pos+161,yy+6,14,14,b.Furnishings.TRIM[b.finish])
+			var yy:=top+57+step*i
+			plate(Rect2(pos+16,yy,98,26),"18394ebd","d9fdf385")
+			title(pos+16,yy+18,rows[i][0],14,WHITE,98,HORIZONTAL_ALIGNMENT_CENTER)
+			readout(pos+126,yy+19,rows[i][1],16,135)
+			if rows[i][0]=="C":rect(pos+218,yy+6,14,14,b.Furnishings.TRIM[b.finish])
+
+func flow_overlay(paths,mid:Vector2,player:Vector2):
+	var flow=null
+	for field in paths.fields.values():
+		if not flow or field.touched>flow.touched:flow=field
+	if flow:
+		for x in range(-4,5):
+			for y in range(-5,6):
+				var shift:=Vector2(x,y)*4.
+				var cell:=Vector2i(((player+shift)*paths.SCALE).floor())
+				if not paths.grid.region.has_point(cell):continue
+				var idx:int=flow.index(cell)
+				var parent:int=flow.parent[idx]
+				if parent<=0 or parent==idx:continue
+				var direction:=Vector2(flow.cell(parent)-cell)
+				var p:=mid+shift*3.2
+				var wing:=direction.orthogonal()*1.75
+				var tip:=p+direction*2.5
+				draw_line(p-direction*2.5,tip,Color("56979b"))
+				draw_line(p+wing,tip,Color("56979b"))
+				draw_line(p-wing,tip,Color("56979b"))
+	for door in paths.exits:
+		var at:Vector2=mid+(door-player)*3.2
+		if absf(at.x-mid.x)>56. or absf(at.y-mid.y)>68.:continue
+		var axis:Vector2=paths.exits[door].normal.orthogonal()*5.
+		draw_line(at-axis,at+axis,Color(GOLD),2.)
+
+func shore_inspector(life):
+	if g.trial.active and not life.outer_raid and size.x>=1024. and size.y>=540.:
+		preload("res://demo/siege_view.gd").draw(self,life)
+	var y:=roundf(size.y-454.)
+	var grid=life.crowd
+	var nearest=life.closest()
+	var mid:=Vector2(108,y+119)
+	plate(Rect2(32,y,284,304),"081e30ec","457883")
+	title(46,y+24,"%d 只   ·   %s"%[life.foes.size(),"并行" if grid.parallel else "串行"],16,MINT)
+	title(176,y+24,"%d FPS    F4 收起"%Engine.get_frames_per_second(),13,WHITE,126,HORIZONTAL_ALIGNMENT_RIGHT)
+	plate(Rect2(45,y+42,126,152),"102f42","406376")
+	for i in range(-3,4):
+		var k:=float(i*16)
+		draw_line(mid+Vector2(k,-74),mid+Vector2(k,74),Color("284759"))
+		draw_line(mid+Vector2(-62,k),mid+Vector2(62,k),Color("284759"))
+	var player:Vector2=g.xy()
+	var paths=life.active_paths()
+	flow_overlay(paths,mid,player)
+	var aware:=0
+	dot(mid.x,mid.y,4.,MINT)
+	var d:Vector3=-g.eyes.global_basis.z
+	draw_line(mid,mid+Vector2(d.x,d.z)*11.,Color(MINT),2.)
+	for f in life.foes:
+		var knows:bool=not f.leaving and f.entry_until>f.age and paths.exits.has(f.entry)
+		if knows:aware+=1
+		var p:Vector2=mid+(f.p-player)*3.2
+		if absf(p.x-mid.x)>58. or absf(p.y-mid.y)>70.:continue
+		var tint:String=SOFT_BLUE if f.leaving else (GOLD if f.threat>0. else RED)
+		draw_line(p,p+f.velocity*1.8,Color(tint),1.)
+		if knows:draw_arc(p,3.8,0.,TAU,12,Color(GOLD))
+		dot(p.x,p.y,2.,tint)
+	var mode:="等待潮鸣" if life.raid<0. else "登陆中"
+	if nearest:
+		mode={"turret":"反击炮台","wall":"破坏外墙","investigate":"追查踪迹","scan":"原地搜索","trail":"追踪气息","spread":"分散接近","player":"追击玩家","detour":"绕障","enter":"接近入口","flank":"抢占站位","wait":"规划路线","queue":"等待空位"}.get(nearest.target.get("kind",""),"登陆中")
+		if nearest.target.get("siege",false):mode="接近弱墙"
+		if nearest.target.has("crossing"):mode="穿过缺口"
+		if nearest.windup>0.:mode="蓄力攻击"
+		if nearest.react>0.:mode="受击转身"
+		mode+="  %d/%d"%[nearest.anger,life.rules.strikes] if life.rules.strikes else "  ∞"
+	elif life.foes.size():mode="正在退去"
+	var lines:=[mode,"检测  %d 对"%grid.checks,"邻近  %d 对"%grid.neighbors,"拥挤  %d 对"%grid.crowded,"求解  %.3f ms"%(grid.published.compute_us*.001),"潮鸣  %.3f ms"%(life.patrol_us*.001 if life.raid>=0. else 0.)]
+	for i in lines.size():title(184,y+60+i*25,lines[i],14,GOLD if i==0 else WHITE)
+	title(46,y+218,"流场 %d    复用 %d / %d    展开 %d"%[paths.fields.size(),paths.total_hits,paths.total_requests,paths.expanded],14,WHITE)
+	title(46,y+240,"知晓缺口 %d    呼应 %d    姿态 %d/%d"%[aware,life.sense.reports,mini(life.poses,life.foes.size()),life.foes.size()],14,GOLD if aware else WHITE)
+	title(46,y+262,"占位 %d  等待 %d  过墙 %d  规划 %d  待算 %d"%[maxi(0,life.slots.claims.size()-life.slots.waiting),life.slots.waiting,life.slots.crossing,paths.planner.searches,paths.planner.pending.size()],14,MINT)
+	var current:bool=life.raid>=0.
+	title(46,y+285,"决策 %.2f   同步等待 %.2f   移动 %.2f ms"%[life.decision_us*.001 if current else 0.,grid.wait_us*.001,life.motion_us*.001 if current else 0.],13,WHITE)
 
 func sync_inspector(s):
 	var y:=roundf(size.y-260.)
@@ -206,6 +293,11 @@ func sync_inspector(s):
 	title(174,y+92,"F3   收起",13,SOFT_BLUE,84,HORIZONTAL_ALIGNMENT_RIGHT)
 	var history=g.home.history
 	title(48,y+112,"可撤销 %d    可重做 %d"%[history.past.size(),history.future.size()],13,MINT)
+
+func draw_footprint(b,item,origin:Vector2,zoom:float,color:String):
+	var points:PackedVector2Array=b.Footprint.new(item,b.dimensions(item)).corners()
+	for i in points.size():points[i]=origin+points[i]*zoom
+	draw_colored_polygon(points,Color(color))
 
 func build_inspector(b):
 	var index=b.inspected
@@ -221,8 +313,12 @@ func build_inspector(b):
 	plate(Rect2(origin,lot.size*scale_px),"102f42","417080")
 	var zero:=origin-lot.position*scale_px
 	var focus:=Rect2()
+	var selected:Dictionary
 	for it in b.candidate:
-		if it.id==id:focus=b.rect(it)
+		if it.id==id:
+			selected=it
+			focus=b.rect(it)
+			break
 	var cells:=Rect2(b.LayoutIndex.cells(focus.grow(b.LayoutIndex.CLEARANCE)))
 	var region:=Rect2(cells.position*b.LayoutIndex.CELL,cells.size*b.LayoutIndex.CELL).intersection(lot)
 	if region.has_area():plate(Rect2(zero+region.position*scale_px,region.size*scale_px),"ffc26932")
@@ -239,6 +335,7 @@ func build_inspector(b):
 		var color:String=GOLD if b.inspected_ids.has(it.id) else "88a9bd"
 		var area:=Rect2(zero+r.position*scale_px,r.size*scale_px)
 		if it.k==0:draw_rect(area,Color(color),false,1.)
+		elif it.get("fine",0) and lot.encloses(b.rect(it)):draw_footprint(b,it,zero,scale_px,color)
 		else:plate(area,color)
 	for room in index.rooms.values():
 		for face in index.sides[room.id]:
@@ -251,7 +348,10 @@ func build_inspector(b):
 	focus=focus.intersection(lot)
 	if focus.has_area():
 		var center:=zero+focus.get_center()*scale_px
-		plate(Rect2(zero+focus.position*scale_px,focus.size*scale_px),tint+"55",tint)
+		if b.fine and lot.encloses(b.rect(selected)):
+			draw_footprint(b,selected,zero,scale_px,tint+"99")
+			draw_rect(Rect2(zero+focus.position*scale_px,focus.size*scale_px),Color(tint+"77"),false,1.)
+		else:plate(Rect2(zero+focus.position*scale_px,focus.size*scale_px),tint+"55",tint)
 		draw_arc(center,5.,0.,TAU,18,Color(tint),1.5)
 	title(48,y+251,"邻近 %d / %d"%[b.inspected_ids.size(),maxi(0,b.candidate.size()-1)],14,GOLD)
 	title(147,y+251,"通路 %d   出口 %d"%[index.edge_count,index.exits.size()],13,MINT,111,HORIZONTAL_ALIGNMENT_RIGHT)
@@ -264,7 +364,7 @@ func floor_plan(b,center:Vector2):
 	var bounds:=Rect2(b.aim,Vector2.ZERO)
 	var members:=[]
 	for it in b.candidate:
-		if not b.moving_ids.has(it.id):continue
+		if not b.moving_ids.has(it.id) and it.id!=g.s.next:continue
 		members.append(it)
 		if it.k==0:bounds=bounds.merge(b.rect(it))
 	var zoom:=minf(146./bounds.size.x,102./bounds.size.y)
@@ -275,7 +375,7 @@ func floor_plan(b,center:Vector2):
 		if it.k!=0:continue
 		var r:Rect2=b.rect(it)
 		var area:=Rect2(origin+r.position*zoom,r.size*zoom)
-		plate(area,"306d78" if b.held==it.id else "1b4050")
+		plate(area,"306d78" if b.held==it.id or it.id==g.s.next else "1b4050")
 		for i in 4:
 			var style:int=b.wall_at(it,i,b.candidate)
 			if style==3:continue
@@ -286,10 +386,16 @@ func floor_plan(b,center:Vector2):
 			for sign_x in [-1.,1.]:
 				draw_line(mid+side*gap*sign_x,mid+side*2.*sign_x,Color(edge),2.)
 			if style==1:draw_line(mid-side*.6,mid+side*.6,Color(GOLD),3.)
+			if style==2:draw_line(mid-side*.6,mid+side*.6,Color("85caff"),3.)
+		if b.held==it.id or it.id==g.s.next:
+			var direction:Vector2=b.side(it,0)
+			var c:=area.get_center()
+			var tip:=c+direction*minf(zoom,12.)
+			draw_line(c,tip,Color(WHITE),2.)
+			for sign_x in [-1.,1.]:draw_line(tip,tip-direction*4.+direction.orthogonal()*sign_x*4.,Color(WHITE),2.)
 	for it in members:
 		if it.k==0:continue
-		var r:Rect2=b.rect(it)
-		plate(Rect2(origin+r.position*zoom,r.size*zoom),"d5ede4ba")
+		draw_footprint(b,it,origin,zoom,"d5ede4ba")
 
 func seat_panel():
 	var x:float=roundf((size.x-506.)*.5)

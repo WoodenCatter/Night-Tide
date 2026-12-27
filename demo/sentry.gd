@@ -2,7 +2,8 @@ extends RefCounted
 
 const Parts=preload("res://island/parts.gd")
 const RANGE:=14.
-const LIMIT:=6
+const Rules=preload("res://demo/raid_rules.gd")
+const LIMIT:=int(float(Rules.TOWER_HP)/Rules.DAMAGE)
 
 static func build(parent:Node3D,item:Dictionary):
 	var base:=Parts.new()
@@ -70,4 +71,4 @@ static func update(life,item:Dictionary,dt:float):
 	if g.xy().distance_to(item.p)<19.:g.tone(438.,.07)
 	target.provoked=item.id
 	target.threat=3.3
-	life.combat.hit(target,1.,false)
+	life.combat.hit(target,1.,false,item.p)

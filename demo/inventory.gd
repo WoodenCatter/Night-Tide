@@ -220,7 +220,7 @@ func left_side():
 
 const ORDER_TOOLS:=[1,2,0,3,4]
 const SYMBOLS:=["wall","door","window","link","patch"]
-const TIPS:=["封上缺口或隔开两间舱","替换舱壁，按 E 开关","在这一面安装玻璃窗","移除两间舱的共享墙","恢复一间舱或一座炮台的耐久"]
+const TIPS:=["封上缺口或隔开两间舱","替换舱壁，按 E 开关","在这一面安装玻璃窗","移除两间舱的共享墙","恢复一面舱壁或一座炮台的耐久"]
 
 func tools():
 	for j in ORDER_TOOLS.size():

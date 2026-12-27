@@ -45,7 +45,7 @@ func sit(item):
 	g.body.velocity=Vector3.ZERO
 	start_angles=g.eyes.rotation
 	seated=g.body.to_local(destination)
-	facing=wrapf(item.r*PI*.5+PI,-PI,PI)
+	facing=wrapf(chair.global_rotation.y+PI,-PI,PI)
 	g.message_timer=0.
 	elapsed=0.
 	active=true

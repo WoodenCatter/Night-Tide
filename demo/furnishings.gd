@@ -194,13 +194,7 @@ func table():
 	disc(0,.742,0,.482,.068,WALNUT,.495,36)
 	disc(0,.785,0,.5,.046,"dfa064",.48,36)
 	disc(0,.808,-.01,.335,.006,main,-1.,32)
-	for i in 2:
-		box(-.105,.83+i*.036,.047,.215,.034,.274,MILK,.006)
-		box(-.105,.85+i*.036,.047,.231,.009,.282,edge if i else NAVY)
-	disc(.177,.878,-.045,.067,.138,MILK,.077)
-	disc(.177,.948,-.045,.061,.005,WALNUT)
-	for y in [.842,.915]:box(.267,y,-.045,.072,.018,.019,MILK)
-	box(.298,.878,-.045,.017,.087,.019,MILK)
+	# Leave the top clear for player-placed decorations.
 
 func plant():
 	disc(0,.052,0,.227,.061,NAVY)

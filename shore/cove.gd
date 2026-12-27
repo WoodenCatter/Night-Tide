@@ -201,4 +201,3 @@ func proof() -> void:
 		var result := get_viewport().get_texture().get_image().save_png(path)
 		print(path," ",result," feet=",diver.position," ground=",diver.is_on_floor())
 	get_tree().quit()
-

@@ -84,14 +84,14 @@ func run():
 	a.patrol(9.99-a.raid)
 	check(a.foes.is_empty(),"waves begin after warning")
 	a.patrol(.02)
-	check(a.foes.size()==3,"three at once")
+	check(a.foes.size()==2,"two at once")
 	var st=a.snapshot()
 	var until:float=a.tide_end
 	a.finish(false)
 	s.assault=st
 	a.begin_raid(true)
-	check(a.foes.size()==3 and a.tide_end==until and a.next_wave==15.,"restore wave in progress")
-	var expected:int=ceili((a.tide_end-10.)/5.)*3
+	check(a.foes.size()==2 and a.tide_end==until and a.next_wave==16.,"restore wave in progress")
+	var expected:int=ceili((a.tide_end-10.)/6.)*2
 	while a.raid<until:a.patrol(.05)
 	print("duration ",until," expected ",expected)
 	check(a.next_wave>=until and a.raid>=0. and not a.foes.is_empty(),"stop spawning with survivors")
@@ -136,15 +136,15 @@ func run():
 	await wait(4)
 	a.raid=30.
 	f=a.creature(turret.p+Vector2(-1.3,0))
-	turret.dents=5
+	turret.dents=14
 	for i in 23:a.advance(f,.045)
-	check(turret.dents==6,"turret disabled")
+	check(turret.dents==15,"turret disabled")
 	a.finish(false)
 	g.set_process(true)
 	await stand(turret.p+Vector2(0,1.83),0.,-24.)
 	g.eyes.look_at(g.home.objects[turret.id].position+Vector3.UP)
 	tap(KEY_E)
-	check(turret.dents==6,"inspection is free")
+	check(turret.dents==15,"inspection is free")
 	s.patches=1
 	tap(KEY_3)
 	tap(KEY_Z)

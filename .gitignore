@@ -42,6 +42,12 @@ __pycache__/
 /workshop/intro.txt
 /workshop/Twinfin.blend
 
+# 私人简历与含剧透的开发交接记录
+/docs/本地材料/
+/docs/Night-Tide-建造系统展示与复习指南.docx
+/docs/Night-Tide-涉岸体AI与群体运动.docx
+/docs/12-夜潮开发交接.md
+
 # 内部设计稿、剧情剧透、迭代记录和历史演示
 /docs/0[0-9]-*.md
 /docs/09-鱼种数值.csv

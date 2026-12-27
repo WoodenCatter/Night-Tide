@@ -32,7 +32,7 @@ func walk_point(p:Vector2,h:float)->Vector3:
 	if absf(p.x-dock.x)<1.34 and p.y>=dock.y-1. and p.y<=dock.y+13.:ground=maxf(.83,ground)
 	return Vector3(p.x,ground+h,p.y)
 
-func path_to(p:Vector2,goal:Vector2):
+func path_to(p:Vector2,goal:Vector2,shared:=false):
 	# Approach the deck from the inland end. A walker cannot step
 	# directly from the sea onto the side of the pier.
 	var anchor:=Vector2(dock.x,dock.y+12.55)
@@ -41,6 +41,7 @@ func path_to(p:Vector2,goal:Vector2):
 	if here and there:return goal
 	if here and not there:return anchor
 	if there and not here and p.distance_to(anchor)>.65:goal=anchor
+	if shared:return routes.shared_next(p,goal,&"pier",.74)
 	return routes.next(p,goal,.74)
 
 func on_deck(p:Vector2)->bool:

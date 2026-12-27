@@ -1,5 +1,8 @@
 extends RefCounted
 
+const Placement=preload("res://demo/placement.gd")
+const Footprint=preload("res://demo/footprint.gd")
+
 # A gesture is one command, even when it changes many stable IDs. Only the
 # structural fields of surviving objects belong to the editor. Contents,
 # combat damage, switches and live door timers stay with the simulation.
@@ -22,16 +25,19 @@ func clear():
 	future.clear()
 
 func same_pose(a:Dictionary,b:Dictionary)->bool:
-	if a.k!=b.k or a.p!=b.p or a.r!=b.r:return false
+	if a.k!=b.k or a.p!=b.p or Footprint.degrees(a)!=Footprint.degrees(b):return false
 	if a.k==0:return a.walls==b.walls and a.get("links",{})==b.get("links",{})
-	return a.get("finish",0)==b.get("finish",0)
+	return a.get("finish",0)==b.get("finish",0) and a.get("support",-1)==b.get("support",-1)
 
 func pose(it:Dictionary)->Dictionary:
 	var data:={"k":it.k,"p":it.p,"r":it.r}
 	if it.k==0:
 		data.walls=it.walls.duplicate()
 		data.links=it.get("links",{}).duplicate()
-	else:data.finish=it.get("finish",0)
+	else:
+		data.finish=it.get("finish",0)
+		Footprint.set_fine(data,it.get("fine",0))
+		Placement.set_support(data,it.get("support",-1))
 	return data
 
 # Called only after the editor has validated the proposed layout.
@@ -73,6 +79,8 @@ func restore_pose(item:Dictionary,target:Dictionary):
 	item.r=target.r
 	if item.k!=0:
 		item.finish=target.finish
+		Footprint.set_fine(item,target.get("fine",0))
+		Placement.set_support(item,target.get("support",-1))
 		return
 	# Only invalidate changed door identities. Unrelated doors may have been
 	# opened since the original edit and must keep their live state.
@@ -120,7 +128,7 @@ func step(home,forward:bool)->String:
 	for id in target:
 		if not items.has(id) or not same_pose(items[id],expected[id]):return mismatch
 		var item=items[id]
-		if item.p!=target[id].p or item.r!=target[id].r:
+		if item.p!=target[id].p or item.get("support",-1)!=target[id].get("support",-1) or Footprint.degrees(item)!=Footprint.degrees(target[id]):
 			if item.k==0 and home.rect(item).grow(.3).has_point(player):return "请先走出舱门"
 			relocated[id]=true
 		restore_pose(item,target[id])

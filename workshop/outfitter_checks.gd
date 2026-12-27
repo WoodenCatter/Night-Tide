@@ -119,7 +119,7 @@ func run():
 	await picture("pulse-shot")
 	a.delay=0.
 	a.pulse()
-	check(a.raid>0. and a.foes.size()==2,"second pulse clears one enemy")
+	check(a.raid>0. and a.foes.size()==1,"second pulse clears one enemy")
 	a.finish(false)
 	await wait(26)
 	a.raid=12.

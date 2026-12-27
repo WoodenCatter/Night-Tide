@@ -123,8 +123,8 @@ func button(parent,value:String,code:String,arg:=-1,hot:=false):
 		var tones:=Frame.colors(kind,state!="normal",state=="pressed")
 		var style:=StyleBoxFlat.new()
 		style.bg_color=Color(tones[0])
-		style.content_margin_left=14
-		style.content_margin_right=14
+		style.content_margin_left=9 if code=="trial_layout" else 14
+		style.content_margin_right=style.content_margin_left
 		node.add_theme_stylebox_override(state,style)
 		node.add_theme_color_override("font_color" if state=="normal" else "font_"+state+"_color",Color(tones[1]))
 	if code in ["buy","module","outfit","patch","boat"]:
@@ -163,6 +163,29 @@ func row(text:String,symbol:=""):
 	var left=label(r,text)
 	left.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	return r
+
+func trial_buttons():
+	var reason:String=g.trial.unavailable(g)
+	if not reason.is_empty():
+		label(row("测试刷怪"),reason,15,Frame.SOFT)
+		return
+	for i in g.life.PROFILES.size():
+		var rules=g.life.PROFILES[i]
+		var caption:String=rules.title+(" · %d 击"%rules.strikes if rules.strikes else " · 持续")
+		var pick=button(top_actions,caption,"trial_profile",i,g.trial.profile==i)
+		pick.tooltip_text="切换后重开本轮测试" if g.trial.active else "仅影响刷怪测试"
+	if not g.sea.far_island():
+		var scenes=row("测试布局")
+		scenes.add_theme_constant_override("separation",5)
+		for i in g.trial.TITLES.size():
+			var scene=button(scenes,g.trial.TITLES[i],"trial_layout",i,i==g.trial.layout)
+			scene.custom_minimum_size.x=91
+			scene.tooltip_text=g.trial.TIPS[i]
+	var options=row("重新刷怪" if g.trial.active else "测试刷怪")
+	for n in g.trial.COUNTS:
+		var option=button(options,"%d 只"%n if n else "完整潮鸣","trial",n,g.trial.active and n==g.trial.count)
+		option.custom_minimum_size.x=95 if n else 124
+		option.tooltip_text="临时战斗，结束后恢复建筑、物品和生命值"
 
 func section(text:String):
 	var t=label(list,text,16,Frame.SOFT)
@@ -336,12 +359,34 @@ func fill(reset:=false):
 	match mode:
 		"outfitter":g.rover.shop(self)
 		"pause":
+			if g.has_meta("crowd_lab"):
+				page("涉岸体测试","AI LAB","独立场景","测试进度不保存")
+				button(list,"继续测试","close",-1,true)
+				section("T   重播炮台侧击      F4   群体分析      P   自动 / 串行 / 并行")
+				section("[ / ]   选择 10、50、100、200 或 500 只      反斜杠   重置怪群")
+				section("按 F8 停止测试，按 F5 启动正常游戏。")
+				return
+			if g.trial.active:
+				page("刷怪测试","AI TEST","测试中","结束后恢复原进度，测试期间不保存")
+				button(list,"继续战斗","close",-1,true)
+				trial_buttons()
+				if not g.life.outer_raid and g.trial.layout!=g.trial.WRECK:button(list,"模拟外墙缺口","trial_breach")
+				button(list,"结束测试并恢复进度","end_trial")
+				section("左键射击    E 开关门    F4 群体分析与围攻路线")
+				section("切换规则、布局或数量会重开测试。结束后恢复原基地。")
+				return
 			page("暂停值班","PAUSE","游戏选项","入职练习中，练习进度不保存" if g.practice else "物品变动和日常进度会自动保存")
-			button(list,"继续值班","close",-1,true)
-			if g.practice:button(list,"结束练习，返回原存档","practice",-1,true)
-			else:button(list,"手动保存","save")
+			var actions=HBoxContainer.new()
+			actions.add_theme_constant_override("separation",10)
+			list.add_child(actions)
+			var resume=button(actions,"继续值班","close",-1,true)
+			var save=button(actions,"结束练习，返回原存档" if g.practice else "手动保存","practice" if g.practice else "save")
+			for action in [resume,save]:
+				action.custom_minimum_size.y=48
+				action.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			button(top_actions,"测试   +1,000 CR","test_credit")
-			button(list,"休闲模式    "+("开启  ·  跳过夜袭" if s.calm else "关闭  ·  日落时有潮鸣"),"calm")
+			trial_buttons()
+			button(list,"和平模式    "+("开启  ·  跳过夜袭" if s.calm else "关闭  ·  日落时有潮鸣"),"calm")
 			button(list,"返回起降坪","rescue")
 			section("WASD 行走    Shift 跑    空格跳跃    E 交互    3 打印枪    Z 目录    M 地图")
 			section("1 鱼竿    2 激光器    4 口粮    5 急救包    6 换饵    Tab 背包    J 图鉴")
@@ -558,6 +603,39 @@ func act(code:String,arg:=-1):
 				warn(receipt)
 				return
 			if receipt=="":return
+		"trial_layout":
+			if mode!="pause" or g.sea.far_island() or arg<0 or arg>=g.trial.TITLES.size() or arg==g.trial.layout:return
+			if g.trial.active:
+				var reason:String=g.trial.start(g,g.trial.count,arg)
+				if reason!="":warn(reason)
+			else:
+				g.trial.layout=arg
+				fill()
+				note(g.trial.TIPS[arg]+"    ·    选择下方数量开始")
+			return
+		"trial_profile":
+			if mode!="pause" or arg not in [0,1] or arg==g.trial.profile:return
+			g.trial.profile=arg
+			if g.trial.active:
+				var reason:String=g.trial.start(g,g.trial.count)
+				if reason!="":warn(reason)
+			else:fill()
+			return
+		"trial":
+			if mode!="pause":return
+			var reason:String=g.trial.start(g,arg)
+			if reason!="":warn(reason)
+			return
+		"trial_breach":
+			if mode!="pause" or not g.trial.active:return
+			var reason:String=g.trial.breach(g)
+			if reason!="":warn(reason)
+			return
+		"end_trial":
+			if mode!="pause" or not g.trial.active:return
+			g.trial.stop(g)
+			g.close_panel()
+			return
 		"test_credit":
 			if mode!="pause":return
 			s.money+=1000

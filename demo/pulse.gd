@@ -111,15 +111,23 @@ func fire():
 	if result.foe:
 		hit(result.foe,damage(game.eyes.global_position.distance_to(result.point)),true)
 
-func hit(f,amount:float,manual:bool):
+func hit(f,amount:float,manual:bool,source:=Vector2.INF):
 	if manual:
 		confirmed=.115
 		f.threat=0.
+	if f.has("spread_end") and not f.leaving and not life.outer_raid and life.raid>=0.:
+		var origin:Vector2=game.xy() if source==Vector2.INF else source
+		if manual or f.threat>0.:
+			life.signals.impact(life,-1 if manual else f.provoked,origin,f.p)
 	f.strength-=amount
 	f.stun=.16 if manual else .06
 	f.windup=0.
 	f.hit=maxf(f.hit,.28)
-	if f.strength>.001:return
+	if f.strength>.001:
+		if f.has("recoil"):
+			life.Intent.interrupt(f,manual,life.rules)
+			life.Motion.impact(f,game.xy() if source==Vector2.INF else source,manual)
+		return
 	marked=null
 	dissolve(f.node.position)
 	f.node.queue_free()

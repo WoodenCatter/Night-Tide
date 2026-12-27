@@ -114,10 +114,13 @@ func apply(home,full:bool):
 			created+=1
 		else:reused+=1
 		var pos:=Vector3(item.p.x,4.017,item.p.y)
-		if fresh or node.position!=pos or node.get_meta("turn")!=item.r:
+		if item.has("support"):pos.y+=home.Placement.TOP
+		var angle:int=home.Footprint.degrees(item)
+		if fresh or node.position!=pos or node.get_meta("turn")!=angle:
 			node.position=pos
-			node.rotation.y=item.r*PI*.5
-			node.set_meta("turn",item.r)
+			node.scale=Vector3.ONE*home.Placement.factor(item)
+			node.rotation.y=deg_to_rad(angle)
+			node.set_meta("turn",angle)
 			if not fresh:moved+=1
 		if item.k==0:
 			if fresh:home.cabin(node,item)

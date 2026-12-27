@@ -238,7 +238,7 @@ func run():
 	await frames(48)
 	await show("tide")
 	key(KEY_2)
-	check(g.life.foes.size()==3,"first group")
+	check(g.life.foes.size()==2,"first group")
 	for i in 500:
 		if g.life.raid<0.:break
 		if not g.life.foes.is_empty():

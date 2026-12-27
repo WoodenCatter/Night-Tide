@@ -26,6 +26,7 @@ var s:Dictionary={
 }
 var test_mode:=false
 var practice:=false
+var trial=preload("res://demo/raid_trial.gd").new()
 const PRACTICE_SLOT:=&"night_tide_practice"
 var active:=false
 var objective:Label
@@ -43,6 +44,7 @@ var save_timer:=0.
 var ticks:=0.
 var target_item=null
 var print_target=null
+var print_face:=-1
 var sensor:=0.
 var mute:=false
 
@@ -62,7 +64,7 @@ func _ready() -> void:
 	if test_mode:save_file="user://night-tide-scratch.save"
 	mute=DisplayServer.get_name()=="headless"
 	var trip:Dictionary=get_tree().get_meta(PRACTICE_SLOT,{})
-	practice=trip.get("active",false)
+	practice=has_meta("crowd_lab") or trip.get("active",false)
 	var loaded:=false
 	if not practice:
 		if trip.has("progress"):
@@ -160,7 +162,7 @@ func switch_practice():
 		note("切换失败，请稍后重试")
 
 func save_game():
-	if practice or not active or life.scene_mode or (test_mode and not "--save-test" in OS.get_cmdline_user_args()):return
+	if trial.active or practice or not active or life.scene_mode or (test_mode and not "--save-test" in OS.get_cmdline_user_args()):return
 	s.raid_open=life.raid>=0.
 	s.assault=life.snapshot()
 	var f:=FileAccess.open(save_file+".tmp",FileAccess.WRITE)
@@ -270,6 +272,7 @@ func report_shift():
 	save_game()
 
 func close_panel():
+	if not trial.active:trial.layout=trial.CURRENT
 	menu.clear_confirmation()
 	menu.visible=false
 	if not mute:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
@@ -375,7 +378,11 @@ func update_ui():
 	fish_card.sync(self)
 	induction.sync()
 	var info=hint_target()
-	if life.raid>=0. or (s.taught and not sea.state.afloat and not sea.far_island() and not school.state and home.chosen<0 and (info[1] in ["住宅区","居住舱"] or s.tracked>=0)):
+	if trial.active:
+		line(objective,"%s测试    %s    %d 只    Esc 选项    F4 分析"%[life.rules.title,trial.TITLES[trial.layout] if not life.outer_raid else "外岛",life.foes.size()],Vector2(35,88),Vector2.ZERO)
+	elif has_meta("crowd_lab"):
+		line(objective,"AI 测试    T 侧击    [ / ] 怪群    P 线程    F4 分析",Vector2(35,88),Vector2.ZERO)
+	elif life.raid>=0. or (s.taught and not sea.state.afloat and not sea.far_island() and not school.state and home.chosen<0 and (info[1] in ["住宅区","居住舱"] or s.tracked>=0)):
 		line(objective,info[0],Vector2(35,88),Vector2.ZERO)
 	elif practice and s.taught:line(objective,"练习结束   ·   Esc 返回原存档",Vector2(35,88),Vector2.ZERO)
 	if not school.state and hands.current!=2:line(reticle,"＋",mid)
@@ -388,6 +395,8 @@ func update_ui():
 	if home.tool>=0:
 		action=home.why
 		line(reticle,"＋",mid)
+	elif life.raid>=0. and hands.current==2 and life.combat.marked and life.combat.marked.get("leaving",false):
+		action="正在退去   ·   射击会再次激怒它"
 	elif life.raid>=0. and hands.current==2 and life.closest()!=null:
 		var nearest=life.closest()
 		if nearest.windup>0.:action="即将扑击   ·   侧移或命中打断"
@@ -398,6 +407,8 @@ func update_ui():
 		action="E    与%s交谈"%npc.get_meta("role")
 	elif home.chosen>=0:
 		action=home.why if home.why!="" else ("左键确认移动" if home.held>=0 else "左键打印")
+		if home.why=="" and home.snap_hint!="":action=home.snap_hint+"    ·    "+action
+		if home.why=="" and home.chosen==0 and home.anchored:action="原地旋转整栋    ·    左键确认"
 		if home.why=="" and home.confirming_finish():action="左键确认换色"
 		if home.snapped_room:
 			if home.why=="":
@@ -408,7 +419,7 @@ func update_ui():
 	elif not school.state and (door_hint or target_item):
 		if hands.current==3 and print_target:
 			if print_target.k in [0,Home.TURRET]:
-				action=home.condition(print_target)+("    ·    左键移动整栋    /    Z 改墙" if print_target.k==0 else "    ·    Z 目录")
+				action=home.condition(print_target,print_face)+("    ·    左键移动整栋    /    Z 改墙" if print_target.k==0 else "    ·    Z 目录")
 			else:action="左键  选择"+home.NAMES[print_target.k]
 		var use:=use_hint(target_item,door_hint)
 		if use!="":action+=("    ·    " if action!="" else "")+"E  "+use
@@ -433,6 +444,8 @@ func update_ui():
 		elif school.show_rod and induction.stage!=2 and not target_item and not door_hint:action=""
 	if life.raid<0. and not school.state and (sea.state.afloat or sea.near_pier()) and home.chosen<0:
 		action=sea.hint()
+	if trial.active and door_hint:action="E    关门" if door_hint.open else "E    开门"
+	elif trial.active and life.closest()==null:action="正在退去   ·   射击会再次激怒它" if life.combat.marked else ""
 	if not hands.consuming:line(prompt,action,Vector2(mid.x,size.y-132))
 
 func use_hint(item,door)->String:
@@ -485,7 +498,7 @@ func interact():
 			1:
 				if day()==1 and not s.handover:
 					note("先去起降坪找专员交班" if s.caught>=3 else "钓满三条鱼，找专员交班后再休息")
-				elif home.unsafe(item.p):note("外墙有缺口，先用 Z 选门、窗或墙封住缺口")
+				elif home.unsafe(item.p):note("外墙有缺口，请用修补套件或补建舱壁")
 				else:menu.open("sleep",item.id)
 			Home.CHAIR:seat.sit(item)
 			2,4,5,6:menu.open("store",item.id)
@@ -514,7 +527,7 @@ func _unhandled_input(event:InputEvent):
 		return
 	var key:=0
 	if event is InputEventKey and event.pressed and not event.echo:key=event.keycode
-	if key in [KEY_Z,KEY_Y] and event.ctrl_pressed:
+	if not trial.active and key in [KEY_Z,KEY_Y] and event.ctrl_pressed:
 		if menu.visible:
 			if menu.mode=="print":menu.act("redo" if key==KEY_Y else "undo")
 		elif s.issued and not in_map and not seat.active and not hands.consuming and not school.state:
@@ -579,6 +592,17 @@ func _unhandled_input(event:InputEvent):
 		if event.button_index==MOUSE_BUTTON_LEFT:school.release_cast()
 		return
 	if event is InputEventMouseButton and event.pressed:
+		if home.chosen>=0 and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			if home.chosen==0:
+				home.turn=posmod(home.turn+(1 if event.button_index==MOUSE_BUTTON_WHEEL_UP else -1),4)
+				home.update_ghost()
+				return
+			var step:=1 if event.shift_pressed else 5
+			home.rotate_furniture(step if event.button_index==MOUSE_BUTTON_WHEEL_UP else -step)
+			return
+		if trial.active:
+			if event.button_index==MOUSE_BUTTON_LEFT:hands.use()
+			return
 		if event.button_index==MOUSE_BUTTON_RIGHT:
 			if home.chosen>=0 or home.tool>=0:home.cancel()
 			elif school.state:school.withdraw()
@@ -589,11 +613,15 @@ func _unhandled_input(event:InputEvent):
 			else:hands.use()
 		return
 	if not key:return
+	if key==KEY_F4 and not event.alt_pressed:
+		life.debug_ai=not life.debug_ai
+		belt.queue_redraw()
+		return
 	if key==KEY_F3 and hands.current==3:
 		home.debug_build=not home.debug_build
 		belt.queue_redraw()
 		return
-	if key==KEY_H and not s.taught:
+	if key==KEY_H and not s.taught and not trial.active:
 		s.guidance=not s.get("guidance",true)
 		note("入职指引已开启" if s.guidance else "入职指引已收起   ·   H 重新开启")
 		save_game()
@@ -602,6 +630,12 @@ func _unhandled_input(event:InputEvent):
 		if home.chosen>=0 or home.tool>=0:home.cancel()
 		elif school.state:school.withdraw()
 		else:menu.open("pause")
+		return
+	if trial.active:
+		if key==KEY_SPACE and body.is_on_floor():body.velocity.y=6.
+		if key==KEY_E:
+			var door=home.aim_door()
+			if door:home.toggle_door(door)
 		return
 	if not s.issued and key in [KEY_1,KEY_2,KEY_3,KEY_6,KEY_B,KEY_F,KEY_Z,KEY_Q]:
 		note("对准起降坪的专员，按 E 报到领取工具")
@@ -631,6 +665,10 @@ func _unhandled_input(event:InputEvent):
 		elif key==KEY_E:interact()
 		return
 	if home.chosen>=0:
+		if key==KEY_G and home.chosen>0:
+			home.free_place=not home.free_place
+			home.update_ghost()
+			note("自由摆放" if home.free_place else "网格吸附  ·  10 cm")
 		if key==KEY_C:home.cycle_finish()
 		if key==KEY_R:
 			if home.table_id>=0:home.align_chair(true)
@@ -743,7 +781,7 @@ func _process(delta:float):
 	if not life.scene_mode:receipts.tick(delta)
 	school.tick_card(delta)
 	life.step(delta)
-	if not life.scene_mode:sea.step(delta)
+	if not life.scene_mode and not trial.active:sea.step(delta)
 	home.slide(delta)
 	if not life.scene_mode:
 		home.update_ghost()
@@ -753,9 +791,14 @@ func _process(delta:float):
 			door_hint=home.aim_door()
 			target_item=home.focus(true)
 			print_target=home.focus() if hands.current==3 else null
+			print_face=-1
+			if hands.current==3 and home.tool<0 and home.chosen<0:
+				var face:=home.surface()
+				if face and print_target and face.room.id==print_target.id:print_face=face.face
 			sensor=.03
-			home.collect_drops()
-			home.inspect_claws()
+			if not trial.active:
+				home.collect_drops()
+				home.inspect_claws()
 		save_timer+=delta
 		if save_timer>30.:save_game()
 		land.terrain_material.set_shader_parameter("guides",home.chosen>=0 or not home.first(0))

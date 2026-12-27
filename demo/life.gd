@@ -173,10 +173,24 @@ func dawn():
 	sync()
 	g.changed("补给机正在降落   ·   去起降坪领配给")
 
+const Motion=preload("res://demo/shore_motion.gd")
+const Signals=preload("res://demo/shore_signals.gd")
+var signals=Signals.new()
+var sense=preload("res://demo/breach_sense.gd").new()
+var slots=preload("res://demo/shore_slots.gd").new()
+var crowd=preload("res://demo/shore_crowd.gd").new()
+var debug_ai:=false
+var patrol_us:=0
+var shelter:={}
+var shelter_plan:Array=[]
+var shelter_center:=Vector2.INF
 const Strider=preload("res://demo/strider.gd")
 const Sentry=preload("res://demo/sentry.gd")
 const WARNING:=10.
-const PERIOD:=5.
+const Rules=preload("res://demo/raid_rules.gd")
+const Intent=preload("res://demo/shore_intent.gd")
+const PROFILES:=[preload("res://demo/leisure_raid.tres"),preload("res://demo/combat_raid.tres")]
+var rules=PROFILES[0]
 var tide_end:=0.
 var next_wave:=0.
 var changed_walls:=false
@@ -186,6 +200,19 @@ func landing_point(lane:=0.)->Vector2:
 	if outer_raid:
 		return g.sea.coast().landing(from_beach,lane)
 	return Vector2(-33.,9.+lane) if from_beach else Vector2(-10.+lane,-32.)
+
+# Sample the water off the actual landing lane once, not every frame.
+# The edge of a tidal pool may be on dry sand even at the spawn point.
+func water_return(start:Vector2)->Vector2:
+	var p:=start
+	if not outer_raid and not from_beach and p.y< -29.:
+		p.x=clampf(p.x,-13.,-11.)
+	var outward:=Vector2.UP if outer_raid or not from_beach else Vector2.LEFT
+	for i in 18:
+		var bed:float=g.sea.coast().ground_at(p) if outer_raid else g.land.height(p)
+		if bed<=-.32:break
+		p+=outward*.4
+	return p
 
 func landing_name()->String:
 	if outer_raid:
@@ -215,10 +242,12 @@ func begin_raid(resume:=false):
 	from_beach=g.day()==2 or rng.randf()<.5
 	raid=0.
 	next_wave=WARNING
-	tide_end=WARNING+rng.randf_range(6.,14.9) if g.day()==2 else WARNING+rng.randf_range(11.,29.9)
+	rules=PROFILES[0]
+	tide_end=WARNING+rules.duration(rng)
 	changed_walls=false
 	var prior:Dictionary=g.s.get("assault",{})
 	if resume and not prior.is_empty():
+		rules=PROFILES[clampi(prior.get("profile",0),0,1)]
 		changed_walls=prior.get("damaged",false)
 		raid=prior.time
 		next_wave=prior.next
@@ -227,6 +256,15 @@ func begin_raid(resume:=false):
 		for state in prior.swimmers:
 			var f=creature(state.p)
 			f.merge(state,true)
+			f.style=state.get("style",Intent.style_for(f.phase))
+			# Reacquire targets after loading instead of serializing live room references.
+			if f.leaving:
+				if not state.has("intent"):
+					f.intent=Intent.RETURN
+					f.temper=0.
+			else:f.intent=Intent.HUNT
+			f.node.rotation.y=f.yaw
+			Strider.pose(f,raid)
 		rng.state=prior.random
 	g.tone(85,1.25)
 	g.note("潮鸣   /   "+landing_name()+"有动静")
@@ -237,10 +275,13 @@ func snapshot()->Dictionary:
 	var swimmers:=[]
 	for f in foes:
 		var state:={}
-		for key in ["p","origin","anger","age","strength","hit","stun","leaving","retreat","phase","threat","provoked"]:
+		for key in ["p","origin","age","strength","hit","stun","phase","style","threat","provoked","entry","entry_until"]:
 			state[key]=f[key]
+		for key in Intent.SAVED:state[key]=f[key]
+		for key in Motion.SAVE_FIELDS:state[key]=f[key]
+		for key in Signals.SAVED:state[key]=f[key]
 		swimmers.append(state)
-	return {"time":raid,"damaged":changed_walls,"end":tide_end,"next":next_wave,"beach":from_beach,"random":rng.state,"swimmers":swimmers}
+	return {"profile":PROFILES.find(rules),"time":raid,"damaged":changed_walls,"end":tide_end,"next":next_wave,"beach":from_beach,"random":rng.state,"swimmers":swimmers}
 
 func creature(p:Vector2):
 	var f:Dictionary
@@ -256,8 +297,14 @@ func creature(p:Vector2):
 		clone.position=shore_position(p,.02)
 		f=Strider.bind_model(clone)
 	f.merge({"p":p,"origin":p,"strength":3.,"hit":0.,"stun":0.,"windup":0.,
-		"anger":rng.randi_range(2,4),"age":0.,"phase":rng.randf_range(0.,TAU),
-		"leaving":false,"provoked":-1,"threat":0.,"think":0.,"target":{},"retreat":0.})
+		"age":0.,"phase":rng.randf_range(0.,TAU),
+		"entry":Vector2.INF,"entry_until":0.,"provoked":-1,"threat":0.,"think":0.,"target":{}})
+	f.style=Intent.style_for(f.phase)
+	f.pose_timer=f.phase/(TAU*24.)
+	Intent.setup(f,rules)
+	Motion.setup(f,g.xy())
+	Signals.setup(f)
+	Strider.pose(f,raid)
 	foes.append(f)
 	return f
 
@@ -278,11 +325,27 @@ func pulse():
 func clear_shore():
 	for f in foes:f.node.queue_free()
 	foes.clear()
+	crowd.reset()
+	sense.reset()
+	signals.reset()
+	slots.clear()
+	var paths=active_paths()
+	paths.planner.reset()
+	paths.fields.clear()
+	paths.total_hits=0
+	paths.total_requests=0
+	paths.begin_tick()
+	shelter_plan=[]
+	shelter.clear()
+	shelter_center=Vector2.INF
 	combat.marked=null
 	raid=-1.
 	outer_raid=false
 
 func finish(damage:bool):
+	if g.trial.active:
+		g.trial.stop(g)
+		return
 	if damage and not outer_raid:damage_home()
 	clear_shore()
 	g.changed("潮鸣平息   ·   "+("外墙需要修补" if damage or changed_walls else "今夜安全了"))
@@ -290,15 +353,65 @@ func finish(damage:bool):
 func player_clear(f)->bool:
 	return combat.obstacle(f.node.global_position+Vector3.UP*.6,g.body.global_position+Vector3.UP*.82).is_empty()
 
+# A vacant cottage across the island is not a fallback attack target.
+# Re-evaluate when the player changes cabins or the layout is replaced.
+func occupied_home(player:Vector2)->Dictionary:
+	if shelter_center==player and is_same(shelter_plan,g.s.homes):return shelter
+	shelter_center=player
+	shelter_plan=g.s.homes
+	shelter={}
+	if not g.home.LOT.has_point(player):return shelter
+	for room in shelter_plan:
+		if room.k==0 and g.home.rect(room).has_point(player):
+			shelter=g.home.building(room)
+			break
+	return shelter
+
+func active_paths():
+	return g.sea.coast().routes if outer_raid else routes
+
+func entry_goal(f,player:Vector2,occupied:Dictionary)->Dictionary:
+	if not routes.breached:
+		f.entry=Vector2.INF
+		f.entry_until=0.
+		return {}
+	var inside:=false
+	for it in g.s.homes:
+		if it.k==0 and g.home.rect(it).has_point(f.p):
+			inside=true
+			break
+	if inside:
+		var step=routes.next(f.p,player) if foes.size()<=2 else routes.shared_next(f.p,player,&"interior",.46)
+		if step!=null:return {"kind":"enter","p":step,"range":.11}
+		return {}
+	if occupied.is_empty():return {}
+	var entry:Vector2=sense.detect(f,routes,occupied,self)
+	if not entry.is_finite():return {}
+	var dest:Vector2=entry-routes.exits[entry].normal*.72
+	var step=routes.next(f.p,dest) if foes.size()<=2 and routes.exits.size()==1 else routes.shared_next(f.p,dest,entry)
+	if step!=null:return {"kind":"enter","p":step,"range":.12}
+	return {}
+
 func choose_goal(f)->Dictionary:
 	var player:=g.xy() as Vector2
 	var gap:float=f.p.distance_to(player)
 	var chase:={"kind":"player","p":player,"range":1.48}
 	var can_see:bool=gap<10. and player_clear(f)
-	if can_see and gap<3. and (not outer_raid or g.sea.coast().on_deck(player)==g.sea.coast().on_deck(f.p)):return chase
+	if outer_raid and can_see and gap<3. and g.sea.coast().on_deck(player)==g.sea.coast().on_deck(f.p):return chase
 	if outer_raid:
-		var waypoint=g.sea.coast().path_to(f.p,player)
+		var waypoint=g.sea.coast().path_to(f.p,player,foes.size()>=4)
 		if waypoint!=null and waypoint.distance_to(player)>.3:return {"kind":"enter","p":waypoint,"range":.14}
+		return chase
+	player=signals.observe(f,self,player,can_see)
+	gap=f.p.distance_to(player)
+	if not can_see:
+		chase={"kind":"trail","p":player,"range":.56}
+	var occupied:=occupied_home(player)
+	# Sight above a disabled gun does not imply a clear path at foot level.
+	var walkable:bool=g.s.homes.is_empty() or routes.direct(f.p,player)
+	if can_see and gap<3. and walkable:
+		# A close-range ray through a fresh opening still needs a lane.
+		if routes.breached and occupied and foes.size()>=3:sense.detect(f,routes,occupied,self)
 		return chase
 	var wall:={}
 	var turret:={}
@@ -315,27 +428,68 @@ func choose_goal(f)->Dictionary:
 			if cost<priority:
 				priority=cost
 				turret={"kind":"turret","p":it.p,"item":it,"range":1.43}
-		elif it.k==0:
+		elif it.k==0 and occupied.has(it.id):
 			var v:Vector2=f.p-it.p
 			var n:=Vector2(signf(v.x),0.) if absf(v.x)>absf(v.y) else Vector2(0.,signf(v.y))
 			var edge:Vector2=it.p+n*2.+n.orthogonal()*clampf(v.dot(n.orthogonal()),-1.74,1.74)
 			var d:float=edge.distance_to(f.p)
 			if d>=nearest:continue
 			for k in 4:
-				if g.home.side(it,k)!=n or g.home.neighbor(it,k,g.s.homes) or it.walls[k]==3:continue
+				if g.home.side(it,k)!=n or g.home.neighbor(it,k,g.s.homes) or g.home.broken(it,k) or it.walls[k]==3:continue
 				nearest=d
 				wall={"kind":"wall","item":it,"p":edge,"side":k,"range":.94}
 				break
 	if priority<0.:return turret
-	if routes.breached and (g.home.unsafe(player) or g.home.unsafe(f.p)):
-		if gap<1.48 and can_see:return chase
-		var path=routes.next(f.p,player)
-		if path!=null:return {"kind":"enter","p":path,"range":.15}
-	if can_see:return chase
-	if turret:return turret
-	return wall if wall else chase
+	if not can_see and (f.memory>0. or f.scan_end>f.age):
+		var clue:=Signals.search(f)
+		if clue and (clue.kind=="scan" or walkable):return clue
+	if occupied.is_empty():
+		if not walkable:
+			if turret and priority<2.:return turret
+			if gap<1.45 and can_see and routes.direct(f.p,f.p.lerp(player,.7)):return chase
+			var plan:Dictionary=routes.planner.route(f,player,routes,g.home)
+			if plan:return plan
+		else:
+			f.route={}
+			if not can_see and turret and priority<2.:return turret
+			return chase
+	else:
+		var entry:=entry_goal(f,player,occupied)
+		if not entry.is_empty():return entry
+		if can_see and walkable:return chase
+		if turret and priority<2.:return turret
+		if wall:
+			var offset:Vector2=(f.p-wall.p).normalized()
+			if not routes.direct(f.p,wall.p+offset*.51):
+				# A wreck at the foot of the wall can cover the exact impact
+				# point. Try the other two sections before requesting a path.
+				var normal:Vector2=g.home.side(wall.item,wall.side)
+				var center:Vector2=wall.item.p+normal*2.
+				var approach:=Vector2.INF
+				for x in [0.,-1.23,1.23]:
+					var edge:Vector2=center+normal.orthogonal()*x
+					var stop:=edge+normal*.71
+					if not routes.clear(stop):continue
+					if routes.direct(f.p,stop):
+						wall.p=edge
+						return wall
+					if not approach.is_finite():approach=stop
+				if not approach.is_finite():return {"kind":"wait","p":f.p,"range":.10}
+				routes.prepare()
+				var via=routes.next(f.p,approach,.56)
+				if via!=null:return {"kind":"detour","p":via,"range":.12}
+			return wall
+	if f.jam>.46:
+		# Slide along a blocking, unoccupied facade instead of striking it.
+		var dir:Vector2=f.p.direction_to(player)
+		var tangent:=Vector2(-dir.y,dir.x)*(1. if sin(f.phase)>=0. else -1.)
+		if not routes.clear(f.p+tangent*.50):tangent=-tangent
+		return {"kind":"detour","p":f.p+tangent*1.1,"range":.12}
+	return chase
 
 func strike(f):
+	if f.leaving:return
+	f.intent=Intent.HUNT
 	var aim:Dictionary=f.target
 	if aim.is_empty():return
 	if aim.kind=="player":aim.p=g.xy()
@@ -345,9 +499,12 @@ func strike(f):
 			if not player_clear(f):return
 			if combat.hurt<=0.:
 				combat.hurt=.42
-				g.s.hp-=9.
+				g.s.hp-=Rules.DAMAGE
 				g.tone(141,.16)
 				if g.s.hp<=0:
+					if g.trial.active:
+						g.trial.stop(g)
+						return
 					g.s.hp=100.
 					if outer_raid:
 						g.sea.return_home()
@@ -356,85 +513,133 @@ func strike(f):
 					g.safe_return()
 		"wall":
 			var room:Dictionary=aim.item
+			if not g.home.hit_wall(room,aim.side,Rules.DAMAGE):return
 			changed_walls=true
-			g.home.hit_wall(room,aim.side,5)
 			if g.xy().distance_to(aim.p)<14.:g.tone(81,.17)
 		"turret":
 			var tower:Dictionary=aim.item
-			if tower.get("dents",0)>=Sentry.LIMIT:return
+			if tower.get("dents",0)>=Sentry.LIMIT or not g.home.find_id(tower.id):return
 			tower.dents=mini(Sentry.LIMIT,tower.get("dents",0)+1)
 			if tower.dents==Sentry.LIMIT:
 				g.home.refresh_furniture(tower)
 				g.note("炮台离线   ·   潮鸣平息后用修补套件修复")
-	f.anger-=1
+		_:return
+	Intent.landed(f,rules)
 	f.think=0.
 
 func advance(f,dt:float):
+	if decide(f,dt):move_actor(f,dt)
+
+func decide(f,dt:float)->bool:
 	f.age+=dt
 	f.hit-=dt
 	f.threat-=dt
+	f.memory=maxf(0.,f.memory-dt)
 	f.think-=dt
 	f.stun=maxf(0.,f.stun-dt)
-	if f.anger<=0 or f.age>42.:
-		f.leaving=true
-		f.windup=0.
-		f.retreat+=dt
+	Intent.tick(f,rules,dt,raid>=tide_end,outer_raid)
+	if f.intent==Intent.SETTLE:
+		f.target={"kind":"settle","p":f.p,"range":.15}
+	elif f.intent==Intent.RETURN:
 		if f.think<=0. or f.target.get("kind")!="retreat":
-			var exit_point=g.sea.coast().path_to(f.p,f.origin) if outer_raid else (routes.next(f.p,f.origin) if routes.breached else null)
+			var exit_point=null
+			if outer_raid:exit_point=g.sea.coast().path_to(f.p,f.origin)
+			elif not g.s.homes.is_empty() and not routes.direct(f.p,f.origin):
+				routes.prepare()
+				exit_point=routes.next(f.p,f.origin,.4)
 			f.target={"kind":"retreat","p":f.origin if exit_point==null else exit_point,"range":.15}
 			f.think=.18
-	elif f.windup>0.:
+	elif f.intent==Intent.WINDUP:
 		f.windup=maxf(0.,f.windup-dt)
 		if f.windup<=0.:
-			f.hit=1.35
+			f.hit=Rules.RECOVERY
 			strike(f)
-			if raid<0.:return
+			if raid<0.:return false
 	elif f.think<=0. or f.target.is_empty():
-		f.target=choose_goal(f)
-		f.think=.18
+		var goal:=choose_goal(f)
+		if not outer_raid and f.spread_end>f.age:goal=Signals.spread(f,goal,routes)
+		f.target=slots.arrange(f,goal,self)
+		f.think=.16+.045*(.5+.5*cos(f.phase))
+		# The planner wakes queued actors ahead of the regular think timer.
+		if f.target.get("deferred",false):f.think=.5
+		if f.target.kind=="scan":f.think=.065
+		if f.age<f.spread_start:f.think=minf(f.think,f.spread_start-f.age)
+		# Spread large landings across the decision period. Never delay
+		# initial movement, melee, retaliation or a committed attack.
+		if foes.size()>=24 and not f.has("staggered") and f.target.kind in ["detour","player","trail"]:
+			f.staggered=true
+			f.think*=.15+.85*f.phase/TAU
 	var aim:Dictionary=f.target
-	if aim.kind=="player":aim.p=g.xy()
+	if aim.kind=="player" and outer_raid:aim.p=g.xy()
 	var gap:float=f.p.distance_to(aim.p)
-	if f.leaving and (f.p.distance_to(f.origin)<.7 or f.retreat>16.):
+	if f.intent==Intent.RETURN and (f.p.distance_to(f.origin)<.35 or f.retreat>f.return_limit):
 		f.node.queue_free()
 		foes.erase(f)
-		return
-	if f.stun<=0. and f.windup<=0.:
-		if gap>aim.range:
-			var dir:Vector2=f.p.direction_to(aim.p)
-			for other in foes:
-				if is_same(f,other):continue
-				var off:Vector2=f.p-other.p
-				if off.length_squared()<1.85:dir+=off.normalized()*(1.36-off.length())*.96
-			var step:=dir.limit_length(1.)*dt*(3.65 if f.leaving else 2.18)
-			f.p=g.sea.coast().routes.slide(f.p,step) if outer_raid else routes.slide(f.p,step)
-		elif aim.kind=="enter" or f.leaving:
-			f.think=0.
-		elif f.hit<=0.:
-			f.windup=.72
+		return false
+	if f.stun<=0. and f.windup<=0. and gap<=aim.range:
+		if aim.kind in ["enter","investigate","scan","spread","trail","detour","wait","queue","flank"] or f.leaving:
+			if aim.kind not in ["wait","queue","scan","trail"]:f.think=0.
+		elif f.hit<=0. and f.recoil<=0.:
+			Intent.windup(f)
 			if g.xy().distance_to(f.p)<6.:g.tone(227.,.13)
+	return true
+
+func move_actor(f,dt:float):
+	Motion.move(f,f.target,g.sea.coast().routes if outer_raid else routes,dt)
 	var submerge:float=1.-smoothstep(0.,.72,f.age)
-	if f.leaving:submerge=maxf(1.-smoothstep(.65,3.2,gap),smoothstep(14.,16.,f.retreat))
-	f.node.position=shore_position(f.p,.065+.041*sin(raid*5.+f.phase)-submerge*.85)
-	f.node.rotation.y=rotate_toward(f.node.rotation.y,atan2(aim.p.x-f.p.x,aim.p.y-f.p.y),dt*5.)
-	Strider.pose(f,raid)
+	if f.intent==Intent.RETURN:submerge=maxf(1.-smoothstep(.35,1.85,f.p.distance_to(f.origin)),smoothstep(f.return_limit-2.,f.return_limit,f.retreat))
+	f.node.position=shore_position(f.p,.065+.041*sin(raid*5.+f.phase)-submerge*.85+Motion.lift(f))
+	# Only defer limb / material work. Movement, collision, intent, windup
+	# and impact reactions remain at simulation frequency.
+	f.pose_timer-=dt
+	var distance2:float=f.p.distance_squared_to(g.xy())
+	if distance2<144. or f.pose_timer<=0. or f.windup>0. or f.react>0. or f.stun>0. or f.intent==Intent.SETTLE:
+		Strider.pose(f,raid)
+		poses+=1
+		var interval:=1./12. if distance2>400. else 1./24.
+		f.pose_timer=interval+maxf(-dt,f.pose_timer) if distance2>=144. else interval*f.phase/TAU
+
+var poses:=0
+var decision_us:=0
+var motion_us:=0
 
 func patrol(delta:float):
+	var start:=Time.get_ticks_usec()
+	poses=0
 	raid+=delta
 	while next_wave<tide_end and raid>=next_wave:
 		var shift:=rng.randf_range(-.72,.72)
-		for i in [-1.,0.,1.]:
-			var lane:float=shift+i*1.92
-			creature(landing_point(lane))
-		next_wave+=PERIOD
+		for i in rules.batch:
+			var lane:float=shift+(i-(rules.batch-1)*.5)*1.92
+			var swimmer=creature(landing_point(lane))
+			swimmer.origin=water_return(swimmer.p)
+		next_wave+=rules.period
 		g.tone(136,.42)
-	for f in foes.duplicate():
-		advance(f,delta)
-		if raid<0.:return
+	# Snapshot membership as well as coordinates. A returning swimmer can
+	# leave foes during decide(); all other indices must stay unchanged.
+	var batch:=foes.duplicate()
+	crowd.begin(batch)
+	var phase_start:=Time.get_ticks_usec()
+	active_paths().begin_tick()
+	sense.tick(routes,delta,self)
+	if not outer_raid:slots.tick(foes,routes.revision)
+	for i in batch.size():
+		if not decide(batch[i],delta):
+			if raid<0.:
+				crowd.join()
+				return
+			batch[i]=null
+	decision_us=Time.get_ticks_usec()-phase_start
+	crowd.finish(batch)
+	phase_start=Time.get_ticks_usec()
+	for actor in batch:
+		if actor!=null:move_actor(actor,delta)
+	motion_us=Time.get_ticks_usec()-phase_start
 	if not outer_raid:
 		for it in g.s.homes:
 			if it.k==g.home.TURRET and not foes.is_empty():Sentry.update(self,it,delta)
-	if raid>=tide_end and foes.is_empty():finish(false)
+	patrol_us=Time.get_ticks_usec()-start
+	if (raid>=tide_end or (g.trial.active and g.trial.count>0)) and foes.is_empty():finish(false)
 
 func step(delta:float):
 	if scene_mode:
@@ -443,6 +648,10 @@ func step(delta:float):
 	delay=maxf(0.,delay-delta)
 	flash=maxf(0.,flash-delta)
 	glow.light_energy=flash*13.
+	if g.trial.active:
+		patrol(delta)
+		if g.trial.active:combat.step(delta)
+		return
 	if host.visible:
 		var where:Vector2=g.xy()-Vector2(host.position.x,host.position.z)
 		host.rotation.y=atan2(where.x,where.y)
@@ -468,6 +677,6 @@ func step(delta:float):
 		whole_minute=int(g.s.clock)
 		sync()
 	elif old!=g.s.clock:update_light()
-	if g.day()>1 and g.minute()>=1080. and g.s.last_tide<g.day():begin_raid()
+	if raid<0. and g.day()>1 and g.minute()>=1080. and g.s.last_tide<g.day():begin_raid()
 	if raid>=0.:patrol(delta)
 	combat.step(delta)

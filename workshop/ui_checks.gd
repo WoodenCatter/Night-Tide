@@ -91,7 +91,7 @@ func run():
 	check(h.wall_at(h.first(0),1,s.homes)==3,"north linked after cabin rotated")
 	h.change_wall(1,0,2)
 	check(h.wall_at(h.first(0),0,s.homes)==2,"east window after cabin rotated")
-	h.first(0).scratched=true
+	h.hit_wall(h.first(0),0,10)
 	h.repair(h.first(0))
 	check(not h.first(0).scratched,"repair")
 	await snap_page("sleep","rest",4)

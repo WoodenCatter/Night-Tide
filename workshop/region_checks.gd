@@ -89,16 +89,16 @@ func run():
 	check(g.hint_target()[2].y>180.,"local compass bearing")
 	var data=s.homes.duplicate(true)
 	for i in 310:a.patrol(1./30.)
-	check(a.foes.size()==3 and a.foes[0].p.y>180.,"three local attackers")
+	check(a.foes.size()==2 and a.foes[0].p.y>180.,"two local attackers")
 	var snap=a.snapshot()
 	a.clear_shore()
 	s.assault=snap
 	a.begin_raid(true)
-	check(a.outer_raid and a.foes.size()==3 and is_equal_approx(a.raid,snap.time),"resume outer raid")
+	check(a.outer_raid and a.foes.size()==2 and is_equal_approx(a.raid,snap.time),"resume outer raid")
 	key(KEY_E)
 	check(not sea.state.afloat,"cannot board during a wave")
 	for i in 210:a.patrol(1./30.)
-	check(a.foes.size()>=6,"periodic reinforcements")
+	check(a.foes.size()>=4,"periodic reinforcements")
 	for i in 150:
 		if a.foes[0].p.distance_to(g.xy())<5.:break
 		a.patrol(1./30.)
@@ -119,10 +119,15 @@ func run():
 	a.from_beach=true
 	a.next_wave=0.
 	a.tide_end=1.
+	# A faster swimmer may already have landed a hit in the previous wave.
+	# Only a new hit proves the approach from this side of the island.
+	var pier_hp:float=s.hp
+	print("BEFORE PIER ",pier_hp)
 	for i in 800:
-		if s.hp<100.:break
+		if s.hp<pier_hp:break
 		a.step(1./30.)
-	check(s.hp<100. and sea.rock.on_deck(a.closest().p),"attack via deck from the inland end")
+	var attacker=a.closest()
+	check(s.hp<pier_hp and attacker!=null and sea.rock.on_deck(attacker.p),"attack via deck from the inland end")
 	print("PIER ",s.hp," ",g.xy()," ",a.foes[0].p if a.foes else null)
 	if a.foes:
 		s.hp=1.
