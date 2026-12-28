@@ -11,7 +11,7 @@ func sync(game,viewport:Vector2):
 		sync_sequence=g.home.syncer.sequence
 		queue_redraw()
 	var snapshot:=[size,g.sea.state.afloat,g.sea.state.port,g.day(),g.time_text(),ceili(s.hp),ceili(s.food),ceili(g.energy()),g.hands.current,g.hands.use_progress,s.issued,g.has_laser(),s.caught,s.meals,s.med,s.bait,s.supply[s.bait],s.rod,g.school.state,g.school.observing,g.school.landed_timer,g.school.release_time,g.home.chosen,s.kit[g.home.chosen] if g.home.chosen>=0 else 0,g.home.moving_rooms,g.home.why,g.home.tool,s.patches,g.home.held,g.home.finish,g.home.table_id,g.seat.active,g.seat.fast,g.seat.quiet,g.home.anchored,g.home.turn,g.home.snapped_room,g.life.raid>=0.,g.life.combat.hurt>0.]
-	snapshot.append_array([g.home.fine,g.home.free_place,g.home.snap_hint,g.home.support])
+	snapshot.append_array([g.home.fine,g.home.free_place,g.home.snap_hint,g.home.support,Tackle.level(s),s.laser_tier])
 	if snapshot!=last or g.school.observing or g.sea.state.afloat or g.sea.far_island() or g.school.state or g.hands.current==2 or g.life.raid>=0. or g.life.combat.hurt>0. or g.life.combat.confirmed>0.:
 		last=snapshot
 		queue_redraw()
@@ -126,7 +126,9 @@ func _draw():
 		var col:=MINT if fraction>.3 else RED
 		plate(Rect2(32,96,312,121),"0b2334db","477885")
 		title(50,125,sea.NAMES[ship.tier],18,WHITE)
-		title(170,125,"%.1f m/s"%absf(sea.speed),17,MINT,155,HORIZONTAL_ALIGNMENT_RIGHT)
+		var reverse:bool=sea.speed<=-.05
+		var speed_label:="%.1f m/s"%absf(sea.speed)
+		title(170,125,"倒车  "+speed_label if reverse else speed_label,17,GOLD if reverse else MINT,155,HORIZONTAL_ALIGNMENT_RIGHT)
 		title(50,154,"船体  %d / %d"%[ceili(ship.hp),sea.MAX_HP[ship.tier]],15,col)
 		var warning:bool=not g.night() and sea.exposed()
 		title(161,154,"毒雾" if warning else ("外海" if sea.exposed() else "近岸"),15,RED if warning else WHITE,164,HORIZONTAL_ALIGNMENT_RIGHT)
@@ -454,11 +456,14 @@ const LINE_EDGE="6998a16b"
 func reel_gauge(rod):
 	var x:=25.
 	var y:=size.y-269.
-	var warn:bool=rod.tension>.72 or rod.slack>.38
-	var tint:=RED if warn else (GOLD if rod.burst or rod.next_run<.42 else MINT)
+	var tint:String=rod.reel_color()
+	var warn:=tint==RED
 	plate(Rect2(x,y,384,113),"0b2334ed",tint if warn else LINE_EDGE)
 	dot(x+23,y+24,4,tint)
 	title(x+38,y+30,rod.hint(),17,tint)
+	if rod.clutch_ready or rod.clutch_flash>0.:
+		arc(x+359,y+24,7,0.,TAU,MINT if rod.clutch_ready else GOLD,2.)
+		if rod.clutch_ready:dot(x+359,y+24,3,MINT)
 	stroke(x+18,y+42,x+366,y+42,"305061",1.)
 	for i in 2:
 		var p:float=rod.progress if i==0 else rod.tension
@@ -494,6 +499,10 @@ func marker(world:Vector3,tint:String):
 			return
 		plate(Rect2(x-13,y-40,26,28),GOLD)
 		title(x-13,y-18,"!",21,DEEP,26,HORIZONTAL_ALIGNMENT_CENTER)
+		if Tackle.level(g.s)>=3 and g.school.state==g.school.BITE:
+			var remaining:float=clampf(g.school.wait/g.school.bite_window(),0.,1.)
+			arc(x,y-26,21,0.,TAU,DEEP,4.)
+			arc(x,y-26,21,-PI*.5,TAU*remaining-PI*.5,GOLD if remaining>.25 else RED,3.)
 
 func observe_body(rod,seen):
 	var kind:int=seen.kind
@@ -501,7 +510,8 @@ func observe_body(rod,seen):
 	var x:=roundf(size.x-295.)
 	var y:=roundf(size.y*.47-61.)
 	var danger:bool=kind==rod.Eco.KELP and rod.Eco.red_pool(seen.last_point)
-	var gilded:bool=seen.slot==0 and rod.feeding.patches[seen.site_id].gold
+	var tagged:bool=seen==rod.feeding.tag.fish
+	var gilded:bool=seen.slot==0 and rod.feeding.site(seen).gold
 	var b:int=g.s.bait
 	var label:String=rod.Eco.bait_response(kind,b) if g.s.supply[b]>0 else "忽略"
 	var action:String
@@ -509,10 +519,33 @@ func observe_body(rod,seen):
 		action=rod.Eco.recommendation(kind,g.s.supply)
 	else:
 		action={"喜食":"喜食","可用":"可用","轻带":"轻带后停","迎面":"投向前方"}[label]
+	if tagged:
+		ink=GOLD
+		action="可用" if rod.feeding.tag.accepts(b) else "试试拟饵"
 	shade(Rect2(x-128,y-108,497,328),Vector2(.5,.5),Vector2(.998,.5),.85)
 	rect(x,y+2,3,103,ink)
 	icon(("goldfish" if gilded else "fish")+str(kind),Vector2(x+37,y+24),.91)
 	readout(x+74,y+23,rod.FISH[kind],18,176,HORIZONTAL_ALIGNMENT_LEFT,WHITE)
-	readout(x+74,y+46,("鎏金" if gilded else rod.Eco.rarity(kind))+"   ·   "+seen.estimate(),14,176,HORIZONTAL_ALIGNMENT_LEFT,GOLD if gilded else ink)
+	var estimate:String=seen.estimate()
+	if Tackle.level(g.s)>=2:
+		estimate+="  ·  %.1f kg"%maxf(.1,seen.kg)
+		observe_track(seen)
+	var detail:String="橙签" if tagged else ("鎏金" if gilded else rod.Eco.rarity(kind))
+	readout(x+74,y+46,detail+"   ·   "+estimate,14,176,HORIZONTAL_ALIGNMENT_LEFT,GOLD if gilded else ink)
 	readout(x+18,y+75,"水深约 %.1f m"%rod.depth_at_aim+"   ·   "+("浅水通层" if rod.depth_at_aim<1. else "偏好"+rod.Eco.LAYER_NAME[rod.Eco.LAYERS[kind]]),15,240)
 	readout(x+18,y+101,("带毒  ·  不宜食用" if danger else rod.BAIT[b]+"    /    "+action),15,242,HORIZONTAL_ALIGNMENT_LEFT,RED if danger else (GOLD if label=="忽略" else MINT))
+
+func observe_track(seen):
+	# Project the lead onto the water surface, where the float will land.
+	var start:Vector2=seen.last_point
+	var end:Vector2=start.lerp(seen.ahead,.7)
+	if g.land.height(end)>=-g.school.MIN_DEPTH:return
+	var world:=Vector3(end.x,0.,end.y)
+	if g.eyes.is_position_behind(world):return
+	var lead:Vector2=g.eyes.unproject_position(world)
+	var tail:Vector2=g.eyes.unproject_position(Vector3(start.x,0.,start.y))
+	for i in range(1,5):
+		var p:=tail.lerp(lead,i/5.)
+		if p.distance_squared_to(lead)>100.:dot(p.x,p.y,1.8,MINT)
+	arc(lead.x,lead.y,7,0.,TAU,DEEP,4.)
+	arc(lead.x,lead.y,7,0.,TAU,MINT,2.)

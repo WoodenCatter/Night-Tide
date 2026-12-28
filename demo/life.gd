@@ -87,6 +87,7 @@ func update_light(preview:=-1.):
 	g.env.sky.sky_material.set_shader_parameter("night",night)
 	g.env.sky.sky_material.set_shader_parameter("daylight",daylight)
 	g.water.material_override.set_shader_parameter("night",night)
+	g.sea.wake.foam.set_shader_parameter("night",night)
 	g.env.ambient_light_color=Color("c7dcff").lerp(Color("80a8f3"),night)
 	g.env.ambient_light_energy=.53-.28*night
 	g.env.fog_light_color=Color("c4adc3").lerp(Color("293968"),night)

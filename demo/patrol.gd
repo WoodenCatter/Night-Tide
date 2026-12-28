@@ -3,6 +3,7 @@ extends RefCounted
 # A resident of one stretch of coast. The stable key is independent of how
 # many other fish are visible and never advances the game's random sequence.
 const Eco=preload("res://demo/ecology.gd")
+const EchoStock=preload("res://demo/echo_stock.gd")
 const RETURN_AFTER:=6.
 const REACH:=.55
 const LEAD:=.86
@@ -47,12 +48,12 @@ func _init(site:int,k:int,j:int,model:MeshInstance3D):
 	if slot==0:span*=.56
 	bias=-.48*slot if kind in [Eco.PEBBLE,Eco.LANTERN,Eco.WING] else .13*slot
 
-func refresh(logbook:Dictionary,clock:float,arrival:=0)->bool:
+func refresh(logbook:Dictionary,clock:float,arrival:=0,echo_returns:Dictionary={})->bool:
 	var stamp:float=logbook.get(key,-100.)
 	if stamp!=taken or cohort!=arrival:
 		taken=stamp
 		cohort=arrival
-		born=taken+RETURN_AFTER
+		born=taken+(EchoStock.RETURN_MINUTES if kind==Eco.ECHO and taken>=0. else RETURN_AFTER)
 		var rng:=RandomNumberGenerator.new()
 		rng.seed=hash([key,cohort,"visitor"]) if cohort else hash([key,taken,714])
 		var factor:=rng.randf_range(.74,1.36)
@@ -64,7 +65,7 @@ func refresh(logbook:Dictionary,clock:float,arrival:=0)->bool:
 		speed=rng.randf_range(.88,1.13)*[.46,.53,.37,.58,.72,.39,.76,.55,.24,.42,0.35,0.62,0.39,0.91,0.23,0.47,0.31,0.77,0.51,0.43][kind]
 		turns=rng.randf_range(.12,.22)
 		last_time=-100.
-	return clock>=born
+	return clock>=born and (kind!=Eco.ECHO or clock>=echo_returns.get(key,0.))
 
 func offset(t:float)->Vector2:
 	# Independent slow changes in excursion length, heading and speed keep

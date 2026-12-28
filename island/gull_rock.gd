@@ -3,8 +3,18 @@ extends "res://island/shore_base.gd"
 const CENTER:=Regions.GULL_CENTER
 const CHALK:="e8dcc3"
 const RUST:="cf5c39"
+const RECEIVER=preload("res://art/gull_receiver.glb")
 var beacon:=Node3D.new()
 var beam:=Node3D.new()
+var eyepiece:=Vector3.ZERO
+var receiver:Node3D
+var wheel:MeshInstance3D
+var return_signal:MeshInstance3D
+
+func set_alignment(notches:int):
+	# Change just this instance, never the GLB's shared emissive material.
+	wheel.rotation.z=deg_to_rad(-9.*notches)
+	return_signal.material_override=receiver.get_node("Reference").mesh.surface_get_material(0) if notches==0 else null
 
 func ground_at(p:Vector2)->float:
 	return altitude(p)
@@ -56,6 +66,30 @@ func lighthouse(parts):
 		parts.tube(at+Vector3.UP,foot+n.rotated(Vector3.UP,TAU/16.)*2.9+Vector3.UP*20.3,.05,CHALK)
 		parts.tube(foot+n*1.77+Vector3.UP*19.5,foot+n*1.77+Vector3.UP*22.62,.082,INK)
 	parts.box(foot+Vector3(0,2.,-3.13),Vector3(1.55,3.45,.26),INK,.14)
+	# The north service hatch faces the path from the landing.
+	var panel:=foot+Vector3(0,1.58,-3.54)
+	# Keep the rear face fixed against the tower. The forward limit follows
+	# the knee rail so the player's camera cannot pass through the lenses.
+	const BACK:=1.535
+	const GUARD:=.805
+	solid(panel+Vector3(0,-.28,(BACK-GUARD)*.5),Vector3(1.42,2.56,BACK+GUARD))
+	eyepiece=panel+Vector3(0,.09,-.47)
+	receiver=RECEIVER.instantiate()
+	add_child(receiver)
+	receiver.position=panel
+	receiver.rotation.y=PI
+	wheel=receiver.get_node("FocusWheel")
+	return_signal=receiver.get_node("ReturnSignal")
+	# Only the two signal channels use the imported emissive shaders.
+	var enamel:=StandardMaterial3D.new()
+	enamel.vertex_color_use_as_albedo=true
+	enamel.metallic=.12
+	enamel.roughness=.46
+	for part in ["Housing","FocusWheel","TwinOptics"]:
+		receiver.get_node(part).material_override=enamel
+	for mesh in receiver.get_children():
+		mesh.visibility_range_end=48.
+		mesh.visibility_range_end_margin=3.
 	for y in [5.,11.6,16.]:
 		parts.box(foot+Vector3(0,y,-3.28+y*.08),Vector3(.56,1.29,.2),INK,.06)
 		parts.box(foot+Vector3(0,y,-3.4+y*.08),Vector3(.37,1.,.09),Parts.ICE)

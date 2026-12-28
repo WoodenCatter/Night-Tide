@@ -4,6 +4,11 @@ const ItemArt=preload("res://demo/item_art.gd")
 const WIDTH:=804
 const COLUMNS:=[196,98,102,166,162]
 const Eco=preload("res://demo/ecology.gd")
+const Tackle=preload("res://demo/tackle.gd")
+const Laser=preload("res://demo/laser_tuning.gd")
+const PURCHASES:=["buy","tackle","module","outfit","tune","patch","boat"]
+const MERCHANT_GAP:=6
+const MERCHANT_HEIGHT:=48
 const BAIT_TYPE:=Eco.RECIPE
 const BAIT_YIELD:=Eco.YIELD
 var risky_fish=null
@@ -116,8 +121,9 @@ func button(parent,value:String,code:String,arg:=-1,hot:=false):
 	if code in ["release","risk","eat_risk"]:kind="danger"
 	var width:=0
 	if parent==footer:width=180
-	elif code in ["claim","buy","boat","patch","module","take","put","cook","bait","risk"]:width=COLUMNS[-1]
+	elif code in PURCHASES or code in ["claim","take","put","cook","bait","risk"]:width=COLUMNS[-1]
 	node.custom_minimum_size=Vector2(width,48 if parent==list else 44)
+	if mode=="outfitter" and code in PURCHASES:node.custom_minimum_size.y=40
 	node.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	for state in ["normal","hover","pressed"]:
 		var tones:=Frame.colors(kind,state!="normal",state=="pressed")
@@ -127,7 +133,7 @@ func button(parent,value:String,code:String,arg:=-1,hot:=false):
 		style.content_margin_right=style.content_margin_left
 		node.add_theme_stylebox_override(state,style)
 		node.add_theme_color_override("font_color" if state=="normal" else "font_"+state+"_color",Color(tones[1]))
-	if code in ["buy","module","outfit","patch","boat"]:
+	if code in PURCHASES:
 		node.set_meta("caption",value)
 		offers[code+str(arg)]=node
 	node.pressed.connect(act.bind(code,arg))
@@ -148,6 +154,7 @@ func strip(height:=60,tint:=Frame.ROW):
 	bg.content_margin_left=16
 	bg.content_margin_right=16
 	bg.content_margin_top=7 if height==58 else 8
+	if mode=="outfitter":bg.content_margin_top=4
 	bg.content_margin_bottom=bg.content_margin_top
 	card.add_theme_stylebox_override("panel",bg)
 	card.custom_minimum_size=Vector2(WIDTH,height)
@@ -158,8 +165,8 @@ func strip(height:=60,tint:=Frame.ROW):
 	return r
 
 func row(text:String,symbol:=""):
-	var r=strip(68 if mode=="trade" else 60)
-	if symbol!="":icon(r,symbol)
+	var r=strip(MERCHANT_HEIGHT if mode=="outfitter" else (68 if mode=="trade" else 60))
+	if symbol!="":icon(r,symbol,40 if mode=="outfitter" else 44)
 	var left=label(r,text)
 	left.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	return r
@@ -345,6 +352,8 @@ func fill(reset:=false):
 	art.visible=not book.visible
 	scroll.visible=not book.visible
 	clear_nodes(list)
+	# The largest travelling stock is five goods, a boat and an upgrade.
+	list.add_theme_constant_override("separation",MERCHANT_GAP if mode=="outfitter" else 8)
 	clear_nodes(top_actions,counter)
 	clear_nodes(footer)
 	var s=g.s
@@ -429,7 +438,12 @@ func fill(reset:=false):
 					button(top_actions,["渔具与补给","扩建与家具"][i],"shop_tab",i,shop_tab==i)
 			var stock=["基础饵 ×10","藻团 ×10","夜光虾 ×5","口粮","急救包","远岸竿  ·  %d 米"%g.school.UPGRADED_RANGE,"背包扩至 32 格"]
 			for i in (stock.size() if shop_tab==0 and trading else 0):
-				if (i==5 and s.rod) or (i==6 and s.capacity==32):continue
+				if i==5 and s.rod:
+					var tier:=Tackle.level(s)+1
+					if tier<=Tackle.PRICES.size():
+						purchase_row(Tackle.NAMES[tier]+"  ·  "+Tackle.PERKS[tier],"rod"+str(tier),Tackle.PRICES[tier-1],"tackle",tier)
+					continue
+				if i==6 and s.capacity==32:continue
 				var key:String=["bait1","bait2","bait3","meal","med","rodplus","bag"][i]
 				purchase_row(stock[i],key,COST[i],"buy",i,false)
 				if i==0 and g.sea.state.tier==0:
@@ -437,12 +451,12 @@ func fill(reset:=false):
 			if trading and shop_tab==1:
 				purchase_row("修补套件","patch",2,"patch",0)
 				for i in kit.TURRET:
-					purchase_row(kit.NAMES[i],"kit"+str(i),kit.PRICES[i],"module",i)
+					purchase_row(kit.NAMES[i],"kit"+str(i),kit.module_price(i),"module",i)
 
 func purchase_row(name_text:String,key:String,price:int,code:String,i:int,hot:=false):
 	var r=row(name_text,key)
 	label(r,"%d CR"%price,17,Frame.GOLD)
-	button(r,"购买",code,i,hot)
+	return button(r,"购买",code,i,hot)
 
 const COST=[1,3,5,3,6,35,25]
 func open(which:String,id:=-1):
@@ -500,13 +514,17 @@ func confirm_offer(code:String,arg:int)->bool:
 		if code=="outfit":
 			var product:Array=g.rover.STOCK[arg]
 			note("%s    ·    %d CR"%[product[0],product[2]],Frame.GOLD)
+		if code=="tackle":
+			note("%s → %s    ·    保留已有改装"%[Tackle.label(g.s),Tackle.NAMES[arg]],Frame.GOLD)
+		if code=="tune":
+			note("激光器  ·  "+Laser.PARTS[arg-1]+"    /    保留已有配件",Frame.GOLD)
 		offer.text="确认购买"
 		offer.add_theme_color_override("font_color",Color(Frame.GOLD))
 		offer.add_theme_color_override("font_hover_color",Color(Frame.GOLD))
 	return confirmed
 
 func act(code:String,arg:=-1):
-	if code in ["buy","module","outfit","patch","boat"]:
+	if code in PURCHASES:
 		if not confirm_offer(code,arg):return
 	else:clear_confirmation()
 	var s=g.s
@@ -586,6 +604,14 @@ func act(code:String,arg:=-1):
 			g.close_panel()
 			g.sea.return_home()
 			return
+		"tune":
+			if mode!="outfitter" or not g.rover.visible or not g.has_laser() or arg!=s.laser_tier+1:return
+			if not Laser.install(s,arg):
+				warn("余额不足")
+				return
+			g.hands.mount_mods()
+			g.receipts.gain(Laser.icon(arg),Laser.PARTS[arg-1])
+			receipt="已装配%s    ·    余额 %d CR"%[Laser.PARTS[arg-1],s.money]
 		"outfit":
 			if mode!="outfitter":return
 			receipt=g.rover.buy(arg)
@@ -671,9 +697,18 @@ func act(code:String,arg:=-1):
 			s.patches+=1
 			g.receipts.gain("patch","修补套件")
 			receipt="已购入修补套件   ·   持有 %d 份"%s.patches
+		"tackle":
+			if mode!="trade" or not s.rod or arg!=Tackle.level(s)+1:return
+			if not Tackle.upgrade(s,arg):
+				warn("信用点不足")
+				return
+			g.school.refresh_tackle()
+			g.receipts.gain(Tackle.icon(s),Tackle.label(s))
+			receipt="已装配%s    ·    余额 %d CR"%[Tackle.label(s),s.money]
 		"buy","module":
+			if code=="buy" and ((arg==5 and s.rod) or (arg==6 and s.capacity>=32)):return
 			if code=="module" and arg>=kit.TURRET:return
-			var price:int=COST[arg] if code=="buy" else kit.PRICES[arg]
+			var price:int=COST[arg] if code=="buy" else kit.module_price(arg)
 			if s.money<price:
 				warn("信用点不足，卖掉几条鱼再来吧")
 				return
@@ -751,10 +786,14 @@ func act(code:String,arg:=-1):
 				g.hands.begin_use(g.hands.GRILLED,f)
 				return
 			s.bag.remove_at(arg)
-			var bait:int=BAIT_TYPE[f.kind]
-			s.supply[bait]+=BAIT_YIELD[f.kind]
-			g.receipts.gain("bait"+str(bait),g.school.BAIT[bait],BAIT_YIELD[f.kind])
-			receipt="已制作 %s × %d    ·    库存 %d"%[g.school.BAIT[bait],BAIT_YIELD[f.kind],s.supply[bait]]
+			if code=="release":
+				g.school.EchoStock.release(s,f)
+				receipt="已放生"+g.school.FISH[f.kind]
+			else:
+				var bait:int=BAIT_TYPE[f.kind]
+				s.supply[bait]+=BAIT_YIELD[f.kind]
+				g.receipts.gain("bait"+str(bait),g.school.BAIT[bait],BAIT_YIELD[f.kind])
+				receipt="已制作 %s × %d    ·    库存 %d"%[g.school.BAIT[bait],BAIT_YIELD[f.kind],s.supply[bait]]
 	g.tone(552,.08)
 	g.save_game()
 	fill()

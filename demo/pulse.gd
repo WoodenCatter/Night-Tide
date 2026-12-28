@@ -1,4 +1,5 @@
 extends RefCounted
+const Laser=preload("res://demo/laser_tuning.gd")
 var life
 var game
 var marked=null
@@ -28,7 +29,9 @@ func obstacle(a:Vector3,b:Vector3,ignore:Array=[])->Dictionary:
 	return game.get_world_3d().direct_space_state.intersect_ray(ray)
 
 func spread()->float:
-	return .002+.055*heat*heat+(.013 if game.body.velocity.length()>1. else 0.)
+	var thermal:=.055*heat*heat
+	if game.s.laser_tier>=1:thermal*=.75
+	return .002+thermal+(.013 if game.body.velocity.length()>1. else 0.)
 
 func damage(distance:float)->float:
 	return (2. if game.s.mods[2] else 1.)*lerpf(1.,.35,smoothstep(reach(),reach()+12.,distance))
@@ -67,7 +70,9 @@ func target():
 func step(dt:float):
 	confirmed=maxf(0.,confirmed-dt)
 	hurt=maxf(0.,hurt-dt)
-	heat=maxf(0.,heat-dt*(.31 if locked else (.255 if not held else .035)))
+	var cooling:=.31 if locked else (.255 if not held else .035)
+	if game.s.laser_tier>=2 and (locked or not held):cooling*=1.5
+	heat=maxf(0.,heat-dt*cooling)
 	if locked and heat<=.24:
 		locked=false
 		game.tone(829.,.06)
@@ -75,9 +80,9 @@ func step(dt:float):
 	if held and not locked and life.delay<=0.:fire()
 	marked=target() if game.hands.current==2 and (not life.foes.is_empty() or not game.sea.foes.is_empty()) else null
 
-func beam(muzzle:Vector3,point:Vector3,radius:float):
+func beam(muzzle:Vector3,point:Vector3,radius:float,tint:="43deed"):
 	if muzzle.distance_to(point)<.04:return
-	var arc=game.school.shaft(life,muzzle,point,radius,"43deed")
+	var arc=game.school.shaft(life,muzzle,point,radius,tint)
 	arc.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Move a short tracer along the ray. Keep both ends inside the hit segment.
 	var fraction:=clampf(2.6/muzzle.distance_to(point),.16,.68)
@@ -102,16 +107,18 @@ func fire():
 	life.delay=interval()
 	life.flash=.12
 	heat=minf(1.,heat+(.071 if game.s.mods[1] else .087))
-	if heat>=1.:
-		locked=true
-		game.tone(163.,.31)
 	var muzzle:Vector3=game.hands.muzzle()
-	beam(muzzle,result.point,.024 if game.s.mods[2] else .017)
+	beam(muzzle,result.point,.024 if game.s.mods[2] else .017,Laser.TINT[game.s.laser_tier])
 	game.tone(730. if result.foe else 425.,.08)
 	if result.foe:
 		hit(result.foe,damage(game.eyes.global_position.distance_to(result.point)),true)
+	# Resolve a lethal shot's heat recovery before testing the lockout.
+	if heat>=1.:
+		locked=true
+		game.tone(163.,.31)
 
-func hit(f,amount:float,manual:bool,source:=Vector2.INF):
+func hit(f,amount:float,manual:bool,source:=Vector2.INF,reflected:=false):
+	if f.strength<=.001:return
 	if manual:
 		confirmed=.115
 		f.threat=0.
@@ -129,10 +136,35 @@ func hit(f,amount:float,manual:bool,source:=Vector2.INF):
 			life.Motion.impact(f,game.xy() if source==Vector2.INF else source,manual)
 		return
 	marked=null
+	var ashore:bool=life.foes.has(f)
+	var direct:bool=manual and not reflected and not f.get("leaving",false)
+	var origin3:Vector3=f.node.global_position+Vector3.UP*.61
+	if ashore:game.remnants.defeated(f)
 	dissolve(f.node.position)
 	f.node.queue_free()
 	life.foes.erase(f)
 	game.sea.foes.erase(f)
+	if direct and game.s.laser_tier>=3:
+		heat=maxf(0.,heat-Laser.VENT)
+		if ashore and game.s.laser_tier>=4:refract(origin3)
+
+func refract(origin:Vector3):
+	# One short, unobstructed hop. A reflected kill cannot trigger another
+	# hop or cool the weapon again, and retreating swimmers are left alone.
+	var nearest:=Laser.RADIUS*Laser.RADIUS
+	var target_foe=null
+	var end:=Vector3.ZERO
+	for other in life.foes:
+		if other.leaving or other.strength<=.001:continue
+		var center:Vector3=other.node.global_position+Vector3.UP*.61
+		var distance:=origin.distance_squared_to(center)
+		if distance>nearest or not obstacle(origin,center).is_empty():continue
+		nearest=distance
+		target_foe=other
+		end=center
+	if target_foe:
+		beam(origin,end,.016,Laser.TINT[4])
+		hit(target_foe,1.,true,Vector2(origin.x,origin.z),true)
 
 func dissolve(pos:Vector3):
 	for j in 12:

@@ -53,12 +53,14 @@ const RANGE:=1.9
 const RECOVER:=3.2
 const WAKE=preload("res://demo/feeding.gdshader")
 var rod
+var tag=preload("res://demo/recovery_tag.gd").new()
 var patches:=[]
 var spray:=MultiMesh.new()
 var droplets:=0
 
 func setup(owner):
 	rod=owner
+	tag.setup(rod)
 	var beads:=MultiMeshInstance3D.new()
 	var shape:=SphereMesh.new()
 	shape.radial_segments=6
@@ -149,10 +151,14 @@ func pool_problem(q:Vector2,bait:int)->String:
 	if not Eco.possible(Eco.KELP,bait):return "潮池用藻团或基础饵"
 	return ""
 
+func site(f):
+	return tag.patch if f==tag.fish else patches[f.site_id]
+
 # A cast across the path of a particular fish has priority over the
 # general feeding bonus. Use the same choice for the HUD and the hook.
 func select_fish(q:Vector2,bait:int):
 	if rod.g.s.caught<3 or alarm_at(q):return null
+	if tag.nearby(q) and tag.accepts(bait) and tag.available(rod.g):return tag.fish
 	var pool=pool_patch(q)
 	if pool and pool_problem(q,bait)!="":return null
 	var feeding_here=pool if pool else nearest(q)
@@ -188,6 +194,7 @@ func select_fish(q:Vector2,bait:int):
 
 func landed(resident):
 	if resident==null:return
+	if resident==tag.fish:return
 	var s=rod.g.s
 	# During the onboarding clock stop, a new individual can arrive immediately.
 	if resident.kind==Eco.KELP:
@@ -197,12 +204,14 @@ func landed(resident):
 		for other in patches[resident.site_id].residents:
 			start=maxf(start,s.pool_entries.get(other.key,-100.)+randf_range(22.,30.))
 		s.pool_entries[resident.key]=start
+	elif resident.kind==Eco.ECHO:rod.EchoStock.vacate(s,resident.key)
 	else:s.wild_taken[resident.key]=s.clock if s.taught else -101.-s.caught
 	resident.mesh.hide()
 	if resident.slot==0:patches[resident.site_id].gold=false
 
 func update(t:float,dt:=0.):
 	droplets=0
+	tag.update(rod,dt)
 	hunter.update(rod,t)
 	var clock:float=rod.g.s.clock
 	var first_day:bool=rod.g.day()==1
@@ -250,6 +259,7 @@ func update(t:float,dt:=0.):
 		var following:bool=rod.feeding_id==i and (rod.state!=rod.WAITING or rod.elapsed>=rod.flight)
 		p.surface=p.active and close and p.fright<=0.
 		p.wake.hide()
+		var occupied:=false
 		for j in p.fish.size():
 			var fish:MeshInstance3D=p.fish[j]
 			var resident=p.residents[j]
@@ -261,7 +271,8 @@ func update(t:float,dt:=0.):
 				var wave:=cycle+(1 if p.gathering else 0)
 				arrival=hash([seed_value,wave,i])
 				if rod.resident==resident and rod.state!=rod.IDLE:arrival=resident.cohort
-			var present:bool=resident.refresh(rod.g.s.wild_taken,pool_clock if pool else clock,arrival)
+			var present:bool=resident.refresh(rod.g.s.wild_taken,pool_clock if pool else clock,arrival,rod.g.s.echo_returns)
+			if present:occupied=true
 			if pool:
 				resident.entry_age=pool_clock-rod.g.s.pool_entries.get(resident.key,-100.)
 				resident.incoming=resident.entry_age<Channels.PASSAGE
@@ -272,6 +283,11 @@ func update(t:float,dt:=0.):
 			if fish.visible:
 				resident.return_time=maxf(0.,resident.return_time-dt)
 				swimmer(p,resident,t+i)
+		if k==Eco.ECHO and not occupied:
+			p.active=false
+			p.gathering=false
+			p.food_visible=false
+			p.surface=false
 	spray.visible_instance_count=droplets
 	forage.update(t)
 

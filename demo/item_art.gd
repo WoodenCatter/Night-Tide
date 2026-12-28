@@ -1,4 +1,6 @@
 extends Control
+const Tackle=preload("res://demo/tackle.gd")
+const Laser=preload("res://demo/laser_tuning.gd")
 # Shared 64-unit illustrations for the field HUD, cargo grid and catalogue.
 const INK="102b3c"
 const DEEP="0b2232"
@@ -219,8 +221,31 @@ func icon(key:String,p:Vector2,factor:=1.):
 	draw_set_transform(p,0,Vector2.ONE*factor)
 	if key.begins_with("fish") or key.begins_with("goldfish"):fish(int(key.get_slice("fish",1)),key.begins_with("gold"))
 	match key:
-		"rod","rodplus":
-			stroke(-23,25,12,-24,WHITE,3)
+		"scale0":
+			poly([-23,-10,-3,-23,21,-12,18,9,2,25,-18,13],TIDE)
+			poly([-23,-10,-3,-23,21,-12,7,7,-12,11],MINT)
+			arc(-1,-2,14,-2.8,2.4,INK,3)
+			arc(-1,-2,8,.8,PI*2.,BLUE,3)
+			dot(1,-3,3,WHITE)
+			stroke(-15,-12,-4,-18,WHITE,2)
+		"scale1":
+			poly([-24,12,-15,-11,-5,-4,8,-25,18,-9,13,4,23,3,10,19,-6,23],GOLD)
+			poly([-6,23,8,-25,18,-9,9,10],"db8548")
+			poly([-6,23,-5,-4,8,-25],WHITE)
+			poly([-24,12,-15,-11,-13,7],"ffecb6")
+			star(17,4,8,WHITE)
+			star(-20,-17,5,GOLD)
+		"scale2":
+			for p2 in [Vector2(-10,8),Vector2(10,9),Vector2(0,-9)]:
+				dot(p2.x,p2.y,14,"8059ba")
+				dot(p2.x-2,p2.y-2,11,"c7a2ff")
+				arc(p2.x-2,p2.y-1,8,3.45,4.95,WHITE,3)
+			dot(16,-16,3,"e1ccff")
+			dot(-19,-9,2,WHITE)
+		"rod","rodplus","rod1","rod2","rod3","rod4":
+			var tier:int=0 if key in ["rod","rodplus"] else int(key.right(1))
+			var trim:String=Tackle.TINT[tier] if tier else WHITE
+			stroke(-23,25,12,-24,trim,3)
 			stroke(-23,25,-11,8,GOLD,7)
 			stroke(12,-24,24,10,MINT,1.8)
 			arc(18,10,6,0,PI,WHITE,2.)
@@ -228,6 +253,9 @@ func icon(key:String,p:Vector2,factor:=1.):
 			dot(-5,14,6,MINT)
 			dot(-5,14,3,TIDE)
 			if key=="rodplus":star(-15,-15,8,GOLD)
+			if tier:
+				arc(-5,14,8,0.,TAU,trim,2.)
+				for i in tier:stroke(-26+6*i,-16,-23+6*i,-22,trim,3.)
 		"focus":
 			dot(4,-4,21,BLUE)
 			dot(-2,1,20,WHITE)
@@ -250,13 +278,16 @@ func icon(key:String,p:Vector2,factor:=1.):
 				rect(x-7,-12,14,25,TIDE)
 				rect(x-4,-9,8,19,MINT)
 				rect(x-7,15,14,3,BLUE)
-		"laser":
+		"laser","laser1","laser2","laser3","laser4":
+			var level:int=0 if key=="laser" else int(key.right(1))
+			var shade_color:String=Laser.TINT[level] if level else MINT
 			poly([-25,23,-19,0,-4,0,-11,23],TIDE)
 			rect(-27,-12,50,19,WHITE,5)
-			rect(15,-10,14,15,MINT)
+			rect(15,-10,14,15,shade_color)
 			rect(-21,-16,26,5,GOLD)
 			rect(-22,-7,21,8,BLUE)
-			rect(-19,-5,12,3,MINT)
+			rect(-19,-5,12,3,shade_color)
+			for j in level:stroke(-4+j*7,18,-1+j*7,11,shade_color,3.)
 		"print":
 			rect(-18,10,36,17,GOLD,5)
 			rect(-23,-23,46,40,"ed8844",7)
@@ -539,7 +570,7 @@ func star(x:float,y:float,r:float,c:String):
 	poly([x,y-r,x+r*.28,y-r*.28,x+r,y,x+r*.28,y+r*.28,x,y+r,x-r*.28,y+r*.28,x-r,y,x-r*.28,y-r*.28],c)
 
 func shortcut_keys(g)->Array:
-	return ["rodplus" if g.s.rod else "rod","laser","print","meal","med","bait"+str(g.s.bait)]
+	return [Tackle.icon(g.s),Laser.icon(g.s.laser_tier),"print","meal","med","bait"+str(g.s.bait)]
 
 func shortcuts(g,x:float,y:float,hover:=-1):
 	var keys:=shortcut_keys(g)

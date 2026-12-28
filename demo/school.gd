@@ -1,6 +1,8 @@
 extends Node3D
 const FISH:=["圆尾鱼","涡纹回声鱼","藻背鱼","灯纱鱼","霞翼鱼","珊冠鱼","流光带鱼","星斑回声鱼","日伞水母","星环螺","镜吻鱼","琉璃翼鱼","铆钉鱼","梭针鱼","砂瓷贝","钩足虾","砾颚鱼","彩釉鲹","圆舞回声鱼","锚尾鲈"]
 const Eco=preload("res://demo/ecology.gd")
+const EchoStock=preload("res://demo/echo_stock.gd")
+const Tackle=preload("res://demo/tackle.gd")
 const BAIT:=Eco.BAITS
 var toxic_catch:=false
 const VALUE:=[2,15,3,3,3,4,6,15,4,6,3,5,3,4,3,3,4,6,15,6]
@@ -56,7 +58,7 @@ var feeding_cycle:=-1
 var float_tip:MeshInstance3D
 var line_segments:Array[MeshInstance3D]=[]
 var rod_segments:Array[MeshInstance3D]=[]
-var spool:Node3D
+var spool:=preload("res://demo/baitcaster.gd").new()
 var guides:Array[MeshInstance3D]=[]
 const GUIDE_IDS:=[0,2,5,8]
 var ripple:MeshInstance3D
@@ -69,7 +71,7 @@ const WINDUP_DELAY:=.18
 const THROW_TIME:=1.1
 const TAP_LIMIT:=7.
 const BASIC_RANGE:=12.
-const UPGRADED_RANGE:=18.
+const UPGRADED_RANGE:=Tackle.RANGE_M[0]
 const MIN_DEPTH:=.16
 const BANK_REACH:=3.25
 const SAMPLE_STEP:=.2
@@ -102,6 +104,8 @@ var progress:=0.
 var elapsed:=0.
 var target:=Vector3.ZERO
 var assist:=true
+var clutch_ready:=false
+var clutch_flash:=0.
 var castable:=false
 var cast_problem:=""
 var near_bank:=false
@@ -137,12 +141,12 @@ func setup(game):
 	parts.laser()
 	recovered=parts.finish(self,"LostLaser")
 	recovered.hide()
-	feeding.setup(self)
 	for k in FISH.size():
 		var fish=model(k)
 		fish.hide()
 		add_child(fish)
 		catch_models.append(fish)
+	feeding.setup(self)
 	pole=Node3D.new()
 	g.eyes.add_child(pole)
 	shaft(pole,Vector3(.34,-.38,-.41),Vector3(.32,-.218,-.65),.027,"bc7945")
@@ -184,34 +188,14 @@ func setup(game):
 	lure=g.decor.piece(self,bead_lure,Vector3.ZERO,"dfbe75")
 	lure.scale=Vector3(.052,.028,.039)
 	lure.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	spool=Node3D.new()
 	pole.add_child(spool)
 	# A baitcasting reel sits above the blank on a fixed saddle.
-	spool.position=Vector3(.331,-.118,-.632)
-	spool.scale=Vector3.ONE*.81
 	var mount=g.hands.Kit.new()
 	mount.tube(Vector3(.325,-.236,-.624),Vector3(.317,-.208,-.664),.028,"233a4c")
 	for side in [-1.,1.]:
 		var upper:=spool.position+Vector3(.044*side,0,0)
 		mount.tube(Vector3(.32,-.214,-.65),upper,.013,"304b60",.009)
 	mount.finish(pole,"ReelSeat",true)
-	var reel=g.hands.Kit.new()
-	reel.tube(Vector3(-.049,0,0),Vector3(.049,0,0),.045,"3ca6a8",-1.,20)
-	for i in 6:
-		var a:=Vector3(-.03+.012*i,0,0)
-		reel.tube(a,a+Vector3.RIGHT*.003,.046,"9ddaca",-1.,20)
-	for side in [-1.,1.]:
-		var axis:Vector3=Vector3.RIGHT*side
-		reel.tube(axis*.037,axis*.05,.061,"213749",.059,20)
-		reel.tube(axis*.05,axis*.054,.055,"e6aa4f",-1.,20,.047)
-		reel.tube(axis*.05,axis*.06,.029,"4c7784",.025,16)
-		reel.tube(axis*.06,axis*.066,.014,"bde2d8")
-		for j in 6:
-			var pt:=Vector3.UP.rotated(axis,j*PI/3.)*.038
-			reel.tube(pt+axis*.05,pt+axis*.052,.006,"51acae",.006,8)
-	reel.tube(Vector3(.066,0,0),Vector3(.066,.054,0),.007,"ffad45")
-	reel.tube(Vector3(.059,.054,0),Vector3(.111,.054,0),.012,"bc7945")
-	reel.finish(spool,"SpinningReel",true)
 	for i in GUIDE_IDS:
 		var cord=g.decor.box(pole,Vector3.ZERO,Vector3.ONE,"c7ece8")
 		cord.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -244,7 +228,17 @@ func setup(game):
 	mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 	ripple.material_override=mat
 	add_child(ripple)
+	refresh_tackle()
 	reset()
+
+func refresh_tackle():
+	var tier:=Tackle.level(g.s)
+	spool.trim.albedo_color=Color(Tackle.TINT[tier])
+	spool.clutch.visible=tier==4
+	for i in rod_segments.size():
+		var trim:bool=i in [2,7,8] or (tier>=3 and i==4)
+		var color:String=Tackle.TINT[tier] if trim else ("253e61" if tier==4 else "223748")
+		rod_segments[i].material_override=g.decor.paint(color)
 
 # Fade out glare with the visor zoom. Observation never moves the camera or the shoal.
 func observe_step(dt:float):
@@ -285,7 +279,7 @@ var tug_from:=Vector3.ZERO
 var tug_to:=Vector3.ZERO
 
 func needs_pull(f,bait:int,q:Vector2)->bool:
-	if not f:return false
+	if not f or f==feeding.tag.fish:return false
 	return Eco.interest(f.kind,bait,f.on_path(q),feeding.patches[f.site_id].active,false,true)<Eco.TAKE
 
 func can_tug()->bool:
@@ -348,6 +342,8 @@ func reset():
 	returning=false
 	progress=0.
 	tension=0.
+	clutch_ready=false
+	clutch_flash=0.
 	charge=0.
 	burst=false
 	dip=0.
@@ -376,6 +372,7 @@ func hint()->String:
 			return "等浮漂完全下沉    /    "+("松开 C 退出" if observing else "按住 C 观察")+"    /    右键收竿"
 		BITE:return "浮漂下沉！    左键提竿"
 		REEL:
+			if clutch_flash>0.:return "自动泄力  ·  松开左键"
 			if slack>.38 and not burst:return "线松了！按住左键收紧"
 			if tension>.72:return "拉力过大！松开左键"
 			if burst and chosen==Eco.ANCHOR:return "锚尾鲈折返    ·    准备收紧" if turned else "向桩下猛冲    ·    放线等它调头"
@@ -398,7 +395,11 @@ func hint()->String:
 	return "%s    /    Q 换饵    /    %s"%[bait_name,"轻抛 %.1f m   ·   长按蓄力"%cast_distance if castable else cast_problem]
 
 func rod_range()->float:
-	return UPGRADED_RANGE if g.s.rod else BASIC_RANGE
+	return Tackle.RANGE_M[Tackle.level(g.s)] if g.s.rod else BASIC_RANGE
+
+func bite_window()->float:
+	if g.s.caught<3:return 2.8
+	return 1.65+(Tackle.BITE_EXTRA if Tackle.level(g.s)>=3 else 0.)
 
 func aim_water() -> void:
 	var p:Vector3=g.eyes.global_position
@@ -486,6 +487,14 @@ func aim_water() -> void:
 	cast_problem=""
 	castable=true
 
+func reel_color()->String:
+	if state==BITE:return g.belt.GOLD
+	if state!=REEL:return ""
+	if snag:return g.belt.MINT
+	if tension>.72 or slack>.38:return g.belt.RED
+	if burst or next_run<.42 or clutch_flash>0.:return g.belt.GOLD
+	return g.belt.MINT
+
 func bend_rod():
 	const GRIP=Vector3(.33,-.287,-.555)
 	pole.position=GRIP-pole.basis*GRIP
@@ -504,7 +513,9 @@ func bend_rod():
 		piece.scale.y=prev.distance_to(end)+.001
 		prev=end
 	# Thread from the drum over the rod through each moving guide.
-	prev=spool.position+Vector3(0,.03,-.021)
+	var clutch_tone:String=g.belt.MINT if clutch_ready else (g.belt.GOLD if clutch_flash>0. else "39546a")
+	spool.indicate(reel_color(),clutch_tone)
+	prev=spool.position+spool.OUTLET
 	for j in GUIDE_IDS.size():
 		var idx:int=GUIDE_IDS[j]
 		var tip:=rod_segments[idx].transform*Vector3(0,.43,(.016-idx*.00095)*1.75)
@@ -517,7 +528,7 @@ func bend_rod():
 
 func draw_line_to_float():
 	var sag:float=minf(.56,pole_tip.distance_to(float_tip.position)*.043)*(1.-tension)
-	curve(line_segments,pole_tip,float_tip.position,sag,.005)
+	curve(line_segments,pole_tip,float_tip.position,sag,.005,.95)
 	lure.visible=state==WAITING and elapsed>=flight
 	if lure.visible:
 		var sink:=smoothstep(0.,.58+maxf(0.,motion.hook-.245)*1.1,elapsed-flight)
@@ -531,7 +542,13 @@ func draw_line_to_float():
 		var span:=float_tip.position.distance_to(motion.mouth)
 		curve(leader,float_tip.position,motion.mouth,maxf(0.,motion.LEADER-span)*.24,.003)
 
-func curve(pieces:Array[MeshInstance3D],a:Vector3,b:Vector3,sag:float,width:float):
+func curve(pieces:Array[MeshInstance3D],a:Vector3,b:Vector3,sag:float,width:float,min_pixels:=0.):
+	# Preserve the distant line at full casting range without thickening the
+	# submerged leader. Use the current FOV while the visor zooms.
+	var per_metre:=0.
+	if min_pixels>0.:
+		var height:=maxf(1.,get_viewport().get_visible_rect().size.y)
+		per_metre=min_pixels*2.*tan(deg_to_rad(g.eyes.fov*.5))/height
 	var prev:=a
 	for i in pieces.size():
 		var t:=float(i+1)/pieces.size()
@@ -542,7 +559,9 @@ func curve(pieces:Array[MeshInstance3D],a:Vector3,b:Vector3,sag:float,width:floa
 		if wire.visible:
 			wire.position=prev+diff*.5
 			wire.quaternion=Quaternion(Vector3.UP,diff.normalized())
-			wire.scale=Vector3(width,.001+diff.length(),width)
+			var thickness:=width
+			if per_metre>0.:thickness=maxf(width,per_metre*wire.position.distance_to(g.eyes.global_position))
+			wire.scale=Vector3(thickness,.001+diff.length(),thickness)
 		prev=end
 
 func in_season(kind:int,ahead:=0.)->bool:
@@ -598,17 +617,20 @@ func aim_advice(kind:int)->String:
 		var patch=feeding_match(Vector2(aim.x,aim.z),g.s.bait)
 		if patch and patch.kind==WING:return "钓点合适"
 		return "等霞翼鱼跃出水面" if habitat(Vector2(aim.x,aim.z),kind) else "瞄准跃鱼水花"
-	if kind==ECHO and g.s.bait==Eco.PLANKTON and not Eco.reef(Vector2(aim.x,aim.z)):return "去西岬礁口"
 	var feeding_here=feeding_match(Vector2(aim.x,aim.z),g.s.bait)
 	if feeding_here:return "钓点合适" if feeding_here.kind==kind else "其他鱼群在觅食"
+	if kind==ECHO and g.s.bait==Eco.PLANKTON and not Eco.reef(Vector2(aim.x,aim.z)):return "去西岬礁口"
+	if kind==ECHO and Eco.reef(Vector2(aim.x,aim.z)) and g.s.bait==Eco.PLANKTON and species(Vector2(aim.x,aim.z),g.s.bait)<0:return "等下一波鱼影"
+	if kind==ECHO and EchoStock.pressure(g.s,Vector2(aim.x,aim.z))>=3.:return "鱼群稀疏 · 试试别处"
 	if habitat(Vector2(aim.x,aim.z),kind):return "钓点合适"
 	return ["试试浅水","试试深水","偏离潮池","偏离内湾","","前往鸥岩岛","前往鸥岩岛"][kind]
 
 func feeding_match(q:Vector2,bait:int):
 	var pick=feeding.select_fish(q,bait)
-	return feeding.patches[pick.site_id] if pick else null
+	return feeding.site(pick) if pick else null
 
 func float_food_tip(q:Vector2)->String:
+	if Eco.reef(q):return "礁口暂时没有鱼影"
 	for k in [Eco.FRECKLE,Eco.SUNBELL,Eco.WING,Eco.SHUTTLE,Eco.FAN,Eco.WALTZ]:
 		if not habitat(q,k):continue
 		if not in_season(k):return FISH[k]+"  ·  "+HOURS[k]
@@ -622,6 +644,7 @@ func observation():
 	# A future visit or a hidden model must never show up in the viewer.
 	var gap:=2.1*2.1
 	var seen=null
+	if feeding.tag.nearby(q):return feeding.tag.fish
 	for p in feeding.patches:
 		if p.fright>0. or p.gathering or (p.visitor and not p.active):continue
 		for f in p.residents:
@@ -639,13 +662,14 @@ func feeding_tip()->String:
 	var pool_issue:String=feeding.pool_problem(q,bait)
 	if pool_issue!="":return pool_issue
 	if feeding.alarm_at(q):return "鱼群受惊 · 稍等再抛"
+	if feeding.tag.nearby(q):return "橙色闪光  ·  回声鱼" if feeding.tag.accepts(bait) else "橙色闪光  ·  试试拟饵"
 	if bait==Eco.PLANKTON and not Eco.reef(q) and not (feeding.select_fish(q,bait) or feeding.nearest(q,true)):return float_food_tip(q)
 	if Eco.red_pool(q) and in_season(Eco.KELP):return "绯膜藻  ·  藻背鱼有毒"
 	if Eco.reef(q) and feeding.hunter.phase>=0. and feeding.hunter.phase<6.:
 		return "风帆鱼过境 · 看近岸"
 	var pick=feeding.select_fish(q,bait)
 	if pick:
-		var site=feeding.patches[pick.site_id]
+		var site=feeding.site(pick)
 		var gold:bool=site.gold and pick.slot==0
 		if site.rush:return "近岸抢食 · "+("鎏金" if gold else "")+"回声鱼"
 		var direct:bool=pick.on_path(q)
@@ -661,7 +685,7 @@ func feeding_tip()->String:
 		return "鱼群  ·  "+Eco.recommendation(patch.kind,g.s.supply)
 	var coming=feeding.nearest(q,true)
 	if coming:return Eco.CUES[coming.kind]
-	if bait==Eco.PLANKTON:return "礁口  ·  回声鱼滤食"
+	if bait==Eco.PLANKTON:return "礁口  ·  回声鱼滤食" if species(q,bait)==ECHO else float_food_tip(q)
 	if Eco.grass(q) and in_season(Eco.KELP):return "西池  ·  藻背鱼"
 	return ""
 
@@ -686,12 +710,13 @@ func species(q:Vector2,bait:int)->int:
 	if g.s.caught<2:return g.s.caught
 	var bay:=habitat(q,3) and in_season(3)
 	var deep:=habitat(q,1)
-	if bait==Eco.PLANKTON:return ECHO if Eco.reef(q) else -1
+	if bait==Eco.PLANKTON:return ECHO if Eco.reef(q) and EchoStock.present(g.s,q,.45,true) else -1
 	if bait==2:return -1
 	if bait==3:return 3 if bay else -1
 	if bait==1:
 		if bay and randf()<.64:return 3
-	if randf() < (.72 if deep else .22)*(.56 if bait==0 else 1.)*(.58 if g.night() else 1.):return 1
+	var chance:float=(.12 if deep else .03)*(.56 if bait==0 else 1.)*(.58 if g.night() else 1.)
+	if EchoStock.present(g.s,q,chance):return ECHO
 	return 0
 
 func withdraw():
@@ -742,6 +767,7 @@ func press():
 				miss("已收线" if snag else "提竿太早了   ·   等浮漂完全没入水中")
 		BITE:
 			state=REEL
+			clutch_ready=Tackle.level(g.s)==4 and not snag and g.s.caught>=3
 			progress=0.
 			tension=.21
 			elapsed=0.
@@ -780,7 +806,7 @@ func release_cast():
 		return
 	resident=feeding.select_fish(q,current)
 	feeding_id=resident.site_id if resident else -1
-	var patch=feeding.patches[feeding_id] if resident else null
+	var patch=feeding.site(resident) if resident else null
 	gilded=patch!=null and patch.gold and resident.slot==0
 	if patch:feeding_cycle=patch.cycle
 	chosen=patch.kind if patch else species(q,current)
@@ -838,6 +864,7 @@ func release_cast():
 		nibbles=[.66]
 	elif chosen==Eco.PEBBLE or randf()<.45:nibbles.push_front(randf_range(2.15,2.62))
 	motion.approach(self)
+	feeding.tag.hook_tag.visible=resident==feeding.tag.fish
 	motion.fish.set_instance_shader_parameter("gilded",gilded)
 	motion.fish.set_instance_shader_parameter("toxic",toxic_catch)
 
@@ -896,6 +923,9 @@ func landed():
 	pool_return=resident if chosen==Eco.KELP else null
 	if pool_return:previous_take=pool_return.taken
 	feeding.landed(resident)
+	if resident==feeding.tag.fish:feeding.tag.record(g,it)
+	if chosen==ECHO and g.s.caught>=3:EchoStock.take(g.s,Vector2(aim.x,aim.z),it)
+	if Eco.is_echo(chosen):g.remnants.landed(chosen)
 	g.s.bag.append(it)
 	g.s.caught+=1
 	var first:bool=g.s.best[chosen]<=0.
@@ -937,6 +967,7 @@ func tick_card(delta:float):
 	for i in g.s.bag.size():
 		if not is_same(g.s.bag[i],last_fish):continue
 		g.s.bag.remove_at(i)
+		EchoStock.release(g.s,last_fish)
 		if pool_return:
 			# Return the original size/seed and cancel just this vacancy.
 			g.s.pool_entries.erase(pool_return.key)
@@ -991,6 +1022,10 @@ func splash(at:Vector3,force:=0.):
 	ripple.show()
 
 func fight(dt:float,pulling:bool):
+	# Let the spool pay out over a quarter second. A single-frame 4% drop
+	# in retrieval progress would jerk the float nearly a metre on a long cast.
+	var payout:=minf(dt,maxf(0.,clutch_flash-.35))
+	clutch_flash=maxf(0.,clutch_flash-dt)
 	if burst:
 		run_left-=dt
 		if chosen==Eco.ANCHOR and run_left<.39 and not turned:
@@ -1018,7 +1053,13 @@ func fight(dt:float,pulling:bool):
 	# A fish tires on its way back. Stronger fish take line out during a run.
 	var load:=strength*(1.-.35*progress)
 	var gain:=1./(2.25+1.42*strength+.058*cast_distance)
-	if pulling:
+	var rate:=Tackle.REEL_RATE if Tackle.level(g.s)>=1 else 1.
+	gain*=rate
+	if payout>0.:
+		progress-=payout*.16
+		tension-=payout*.18
+		spool.pay_out(payout*16.)
+	elif pulling:
 		var force:float=.068+.077*load+.048*motion.pressure+((.70+.49*load) if burst else 0.)
 		tension+=dt*force*(.70 if g.s.rod else 1.)
 		progress+=dt*gain*(.15 if burst else 1.)
@@ -1026,11 +1067,11 @@ func fight(dt:float,pulling:bool):
 		if reel_click<=0.:
 			reel_click=.18 if burst else .12
 			g.tone(280.+100.*tension,.032)
-		spool.rotate_x(dt*12.)
+		spool.retrieve(dt*rate*(2.4 if burst else 6.))
 	else:
 		tension-=dt*(.48 if burst else .85)
 		progress-=dt*(.05*load if burst else .009)
-		if burst:spool.rotate_x(-dt*6.)
+		if burst:spool.pay_out(dt*6.)
 	tension=clampf(tension,0.,1.)
 	progress=clampf(progress,0.,1.)
 	slack=slack+dt if tension<.055 and not pulling else 0.
@@ -1041,6 +1082,11 @@ func fight(dt:float,pulling:bool):
 			assist=false
 			tension=.12
 			g.note("专员帮你放了一次线 · 鱼发力时松开左键")
+		elif clutch_ready:
+			clutch_ready=false
+			clutch_flash=.6
+			tension=.32
+			g.tone(540.,.1)
 		else:
 			miss("线断了 · 鱼冲刺时松开左键")
 	elif progress>=1.:landed()
@@ -1069,7 +1115,7 @@ func haul(dt:float):
 				return
 		elif pulling:
 			progress=minf(1.,progress+dt/(2.6+cast_distance*.12))
-			spool.rotate_x(dt*8.)
+			spool.retrieve(dt*4.)
 		tension=move_toward(tension,.56 if pulling else .17,dt*1.6)
 		pole.rotation.x=lerpf(pole.rotation.x,.16+tension*.15,dt*6.)
 		flex=lerpf(flex,.08+tension*.28,dt*8.)
@@ -1156,6 +1202,8 @@ func step(delta:float):
 		pole.rotation.x=lerpf(pole.rotation.x,.01*sin(g.ticks*2.),minf(1.,delta*8.))
 		bend_rod()
 		return
+	if state==WAITING and elapsed<flight:
+		spool.pay_out(minf(delta,flight-elapsed)*cast_distance*1.25/flight)
 	elapsed+=delta
 	if state==WINDUP:
 		var cycle:=fposmod(maxf(0.,elapsed-WINDUP_DELAY)/THROW_TIME,2.)
@@ -1176,7 +1224,10 @@ func step(delta:float):
 	if state==WAITING or state==BITE:
 		if state==WAITING:
 			if tug_start>=0.:
-				target=tug_from.lerp(tug_to,smoothstep(0.,.43,elapsed-tug_start))
+				var travel:=smoothstep(0.,.43,elapsed-tug_start)
+				if elapsed-delta<tug_start+.43:
+					spool.retrieve((travel-smoothstep(0.,.43,elapsed-delta-tug_start))*.78)
+				target=tug_from.lerp(tug_to,travel)
 			if inspecting and wait<=3.1:
 				withdraw()
 				g.note("它跟了一段就游走了  ·  下次试试轻带，或换饵")
@@ -1197,7 +1248,7 @@ func step(delta:float):
 				return
 			state=BITE
 			elapsed=0.
-			wait=2.8 if g.s.caught<3 else 1.65
+			wait=bite_window()
 			if not motion.fish.visible:float_tip.position=target
 			splash(target,.48)
 			g.tone(1050,.25)

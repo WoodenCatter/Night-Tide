@@ -20,6 +20,7 @@ func _draw():
 	var badge:="首次钓获" if rod.landing.first else ("个人纪录" if rod.landing.best else "已入背包")
 	if rod.Eco.RARITY[it.kind]>=3:badge=rod.Eco.rarity(it.kind)
 	if it.get("gold",false):badge="鎏金个体"
+	if it.has("recovery_tag"):badge=it.recovery_tag
 	if rod.Eco.toxic(it):badge="有毒"
 	plate(Rect2(x,y,337,127),"0b2334f5",LINE_EDGE)
 	dot(x+56,y+62,40,"1e4655")
@@ -28,7 +29,10 @@ func _draw():
 	title(x+245,y+31,badge,14,RED if rod.Eco.toxic(it) else (GOLD if rod.landing.best or it.get("gold",false) else MINT),74,HORIZONTAL_ALIGNMENT_RIGHT)
 	title(x+112,y+61,"%.1f cm  /  %.2f kg"%[it.cm,it.kg],16)
 	title(x+252,y+61,"禁售" if rod.Eco.toxic(it) else "%d CR"%rod.price(it),16,RED if rod.Eco.toxic(it) else GOLD,67,HORIZONTAL_ALIGNMENT_RIGHT)
-	if rod.Eco.toxic(it):
+	if it.has("recovery_tag"):
+		plate(Rect2(x,y+127,337,36),GOLD)
+		title(x,y+151,"回收签已复制    ·    M 航图查看",16,DEEP,337,HORIZONTAL_ALIGNMENT_CENTER)
+	elif rod.Eco.toxic(it):
 		plate(Rect2(x,y+127,337,36),RED)
 		title(x,y+151,"东池绯膜藻    ·    烤食仍会扣血",16,DEEP,337,HORIZONTAL_ALIGNMENT_CENTER)
 	elif rod.landing.get("compared",false):

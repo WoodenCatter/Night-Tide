@@ -52,7 +52,8 @@ func _ready() -> void:
 	visit(0)
 	proof="--island-proof" in OS.get_cmdline_user_args()
 	if proof: capture()
-	elif DisplayServer.get_name()!="headless": Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+	elif DisplayServer.get_name()!="headless" and not "--demo-test" in OS.get_cmdline_user_args():
+		Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func lighting() -> void:
 	env.background_mode=Environment.BG_SKY
@@ -158,7 +159,7 @@ func show_map(enabled:bool) -> void:
 	water.material_override.set_shader_parameter("overview",enabled)
 	land.terrain_material.set_shader_parameter("guides",enabled or guides)
 	decor.marks.visible=enabled or guides
-	if not proof and DisplayServer.get_name()!="headless":
+	if not proof and DisplayServer.get_name()!="headless" and not "--demo-test" in OS.get_cmdline_user_args():
 		Input.mouse_mode=Input.MOUSE_MODE_VISIBLE if enabled else Input.MOUSE_MODE_CAPTURED
 	update_ui()
 

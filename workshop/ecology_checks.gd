@@ -120,8 +120,10 @@ func run():
 	rod.release_cast()
 	check(rod.state==rod.IDLE and s.supply[4]==4,"wrong habitat refunds bait")
 	s.tracked=1
+	# Target the visible reef pod. Blind plankton casts now depend on the tide.
+	s.clock=3449.5
 	await aim(Vector2(-44,-12.8),Vector2(-49,-8))
-	check(rod.castable and rod.aim_advice(1)=="钓点合适","reef accessible")
+	check(rod.castable and rod.aim_advice(1)=="钓点合适" and rod.feeding.select_fish(Vector2(-49,-8),4)!=null,"reef accessible")
 	rod.press()
 	rod.release_cast()
 	check(rod.state==rod.WAITING and rod.chosen==1 and s.supply[4]==3,"plankton targets filter feeder")

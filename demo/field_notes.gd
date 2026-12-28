@@ -398,6 +398,11 @@ func food_web():
 		var x:=308+j*410
 		var tint:=GOLD if kind==Eco.KELP and j==1 else MINT
 		title(x,329,Eco.ROLE[kind] if j==0 else "垂钓与处理",18,tint)
+		if j==1 and Eco.is_echo(kind):
+			var supplies=menu.g.remnants
+			var material:int=supplies.FISH.find(kind)
+			icon("scale"+str(material),Vector2(x+253,322),.4)
+			title(x+273,328,"偶获"+supplies.NAMES[material],15,supplies.TINT[material],121,HORIZONTAL_ALIGNMENT_RIGHT)
 		stroke(x,345,x+394,345,Frame.LINE,1)
 		var lines:Array=Eco.HABITS[kind] if j==0 else Eco.NOTES[kind]
 		if kind==Eco.FRECKLE and j==0 and menu.g.school.compared():lines=["两处水域相距数百米，鱼身上的银斑","却像出自同一张底片，左眼下都缺了一点。"]

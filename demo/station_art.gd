@@ -90,11 +90,12 @@ func _draw():
 					rows.append([g.school.BAIT[b],"× %d"%s.supply[b]])
 	elif page=="outfitter":
 		name_text="激光器配件"
-		key="laser"
+		key=Laser.icon(s.laser_tier)
 		rows=[["满伤射程","14 m" if s.mods[0] else "8 m"],["脉冲间隔","0.10 s" if s.mods[1] else "0.15 s"],["单发威力","2" if s.mods[2] else "1"]]
+		if s.laser_tier:rows.append(["改装",Laser.PARTS[s.laser_tier-1]])
 	elif page=="journal":
 		name_text="垂钓记录"
-		key="rodplus" if s.rod else "rod"
+		key=Tackle.icon(s)
 		rows=[["累计钓获","%d 条"%s.caught],["已发现","%d / %d"%[s.best.size()-s.best.count(0.),g.school.FISH.size()]],["最大体长","%.1f cm"%s.best.max()]]
 	else:
 		name_text="无人补给机"

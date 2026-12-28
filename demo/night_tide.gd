@@ -28,6 +28,7 @@ var toast:Label
 var prompt:Label
 var fish_card=preload("res://demo/catch_card.gd").new()
 var receipts=preload("res://demo/receipts.gd").new()
+var remnants=preload("res://demo/remnants.gd").new()
 var induction=preload("res://demo/induction.gd").new()
 var compass=preload("res://demo/compass.gd").new()
 var reticle:Label
@@ -105,6 +106,8 @@ func _ready() -> void:
 	safe_return()
 	add_child(sea)
 	sea.setup(self)
+	add_child(remnants)
+	remnants.setup(self)
 	if not s.issued:
 		body.position.z=life.host.position.z
 		eyes.look_at(life.host.global_position+Vector3.UP*1.38)
@@ -201,7 +204,11 @@ func restore()->bool:
 	home.history.clear()
 	s.merge(loaded,true)
 	normalize_modules()
-	if active:sea.restore_voyage()
+	if active:
+		sea.restore_voyage()
+		remnants.rebuild()
+		school.refresh_tackle()
+		hands.mount_mods()
 	return true
 
 func erase_save():
@@ -277,7 +284,7 @@ func close_panel():
 	if not trial.active:trial.layout=trial.CURRENT
 	menu.clear_confirmation()
 	menu.visible=false
-	if not mute:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+	if not mute and not test_mode:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 	save_game()
 
 var atlas=preload("res://demo/sea_chart.gd").new()
@@ -446,6 +453,7 @@ func update_ui():
 		elif school.show_rod and induction.stage!=2 and not target_item and not door_hint:action=""
 	if life.raid<0. and not school.state and (sea.state.afloat or sea.near_pier()) and home.chosen<0:
 		action=sea.hint()
+	if atlas.scope.in_reach(self):action="E    旧搜救塔  ·  "+("观测回放" if s.gull_optics else "校正观测镜")
 	if trial.active and door_hint:action="E    关门" if door_hint.open else "E    开门"
 	elif trial.active and life.closest()==null:action="正在退去   ·   射击会再次激怒它" if life.combat.marked else ""
 	if not hands.consuming:line(prompt,action,Vector2(mid.x,size.y-132))
@@ -485,6 +493,11 @@ func nearby_speaker()->Node3D:
 	return best
 
 func interact():
+	if atlas.scope.in_reach(self):
+		school.dismiss_card()
+		show_map(true)
+		atlas.scope.start(self)
+		return
 	if sea.interact():return
 	var npc:=nearby_speaker()
 	if npc:
@@ -559,6 +572,9 @@ func _unhandled_input(event:InputEvent):
 			shortcut(key-KEY_1+1)
 		return
 	if in_map:
+		if atlas.scope.visible:
+			atlas.scope.handle(self,event,key)
+			return
 		if key in [KEY_ESCAPE,KEY_M]:show_map(false)
 		if key==KEY_J:
 			show_map(false)
@@ -800,6 +816,7 @@ func _process(delta:float):
 			sensor=.03
 			if not trial.active:
 				home.collect_drops()
+				remnants.collect()
 				home.inspect_claws()
 		save_timer+=delta
 		if save_timer>30.:save_game()

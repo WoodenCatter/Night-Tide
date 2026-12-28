@@ -135,6 +135,7 @@ func describe():
 	if hover>=0 and hover<snapshot.size():
 		var f=snapshot[hover]
 		var info:String="%s   %.1f cm   /   %.2f kg"%[rod.FISH[f.kind],f.cm,f.kg]
+		if f.has("recovery_tag"):info+="    ·    "+str(f.recovery_tag)
 		if rod.Eco.toxic(f):info+="    ·    有毒 · 不能出售或制饵"
 		elif f.locked:info+="    ·    已锁定"
 		elif not eligible(f):info+="    ·    无法制饵"

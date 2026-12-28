@@ -2,7 +2,8 @@ extends Node3D
 
 const LOT:=Rect2(-23.5,-15.,35.,30.)
 const NAMES:=["居住舱","床","储藏箱","落地灯","小烤炉","观赏鱼缸","制饵机","木椅","圆桌","灯果盆栽","渔获展架","岸防炮台"]
-const PRICES:=[42,9,4,5,8,16,13,4,6,3,10,18]
+const PRICES:=[30,9,4,5,8,16,13,4,6,3,10,18]
+const CABIN_PRICES:=[PRICES[0],40,50,65,80,100,120,135,150]
 const SIZE:=[Vector2(4,4),Vector2(1.15,2),Vector2(1.15,.7),Vector2(.4,.4),Vector2(.84,.72),Vector2(1.46,.69),Vector2(.86,.67),Vector2(.76,.8),Vector2(1.,1.),Vector2(.86,.86),Vector2(1.46,.54),Vector2(1.12,1.12)]
 const HEIGHT:=[3.36,.75,.77,1.8,.91,1.46,.96,.92,.81,1.44,2.15,1.54]
 const Furnishings=preload("res://demo/furnishings.gd")
@@ -121,6 +122,14 @@ func setup(game) -> void:
 	ghost_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	ghost_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 	render_all()
+
+func module_price(kind:int)->int:
+	if kind!=0:return PRICES[kind]
+	# The starter cabin is issued separately. Packing and moving keep ownership.
+	var owned:int=g.s.kit[0]
+	for item in g.s.homes:
+		if item.k==0:owned+=1
+	return CABIN_PRICES[clampi(owned-1,0,CABIN_PRICES.size()-1)]
 
 func first(k:int):
 	for item in g.s.homes:

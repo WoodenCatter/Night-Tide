@@ -14,6 +14,7 @@ var sleeve:=Node3D.new()
 const REST_POS:=Vector3(.292,-.239,-.542)
 
 const Kit=preload("res://demo/equipment.gd")
+const Laser=preload("res://demo/laser_tuning.gd")
 const MUZZLE:=Vector3(0,.05,-.404)
 
 func setup(game):
@@ -58,6 +59,11 @@ func mount_mods():
 		for x in [-.053,.053]:
 			parts.tube(Vector3(x,-.004,-.133),Vector3(x,-.004,.029),.019,Kit.DARK)
 			parts.tube(Vector3(x,-.004,.029),Vector3(x,-.004,.036),.015,Kit.ICE)
+	if g.s.laser_tier:
+		var tint:String=Laser.TINT[g.s.laser_tier]
+		parts.tube(Vector3(0,.04,.102),Vector3(0,.04,.107),.028,tint,-1.,24,.023)
+		for j in g.s.laser_tier:
+			parts.box(Vector3(-.062,.04,.007-.024*j),Vector3(.006,.026,.012),tint,.002)
 	if not parts.tools.is_empty():parts.finish(gun,"Upgrade",true)
 
 func muzzle()->Vector3:

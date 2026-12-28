@@ -14,11 +14,16 @@ var preview:=0
 var caption:Label
 var course:=PackedVector2Array()
 var points:=PackedVector2Array()
+var records=preload("res://demo/chart_records.gd").new()
+var scope=preload("res://demo/gull_scope.gd").new()
+var previous_view:=Vector2i.ZERO
 
 func setup(game):
 	g=game
 	mouse_filter=Control.MOUSE_FILTER_IGNORE
 	g.overlay.add_child(self)
+	records.setup(self)
+	scope.setup(self)
 	hide()
 	caption=g.tag("",16)
 	caption.hide()
@@ -39,6 +44,8 @@ func resize_chart():
 	if visible:refresh()
 
 func open():
+	records.opened=false
+	records.bearing=false
 	wide=g.sea.state.afloat
 	island=nearest(g.xy()) if wide else g.sea.state.port
 	preview=0
@@ -47,6 +54,7 @@ func open():
 	refresh()
 
 func close():
+	scope.hide()
 	hide()
 	caption.hide()
 	g.life.update_light()
@@ -63,8 +71,29 @@ func nearest(at:Vector2)->int:
 			best=d
 	return result
 
+func show_bearing():
+	if not g.s.gull_optics or g.practice or g.trial.active:return
+	records.opened=false
+	records.bearing=true
+	wide=true
+	refresh()
+
 func handle(event:InputEvent,key:int):
-	if key==KEY_TAB:wide=not wide
+	if records.visible and records.tower and (key==KEY_B or records.bearing_click(event)):
+		if not records.bearing:
+			show_bearing()
+			return
+		records.bearing=false
+	elif records.visible and (key==KEY_R or records.clicked(event)):
+		records.opened=not records.opened
+		if records.opened:
+			previous_view=Vector2i(island,int(wide))
+			wide=false
+			island=1
+		else:
+			island=previous_view.x
+			wide=bool(previous_view.y)
+	elif key==KEY_TAB:wide=not wide
 	elif key==KEY_E and not wide:g.sea.waypoint(island)
 	elif key==KEY_T:preview=(preview+1)%TIMES.size()
 	elif key==KEY_LEFT or key==KEY_RIGHT:
@@ -86,13 +115,17 @@ func handle(event:InputEvent,key:int):
 				wide=false
 			_:return
 	else:return
+	if wide or island!=1:records.opened=false
+	if not wide:records.bearing=false
 	refresh()
 
 func project(p:Vector2)->Vector2:
 	return g.chart.unproject_position(Vector3(p.x,0,p.y))
 
 func refresh():
+	records.sync(g)
 	size=get_viewport().get_visible_rect().size
+	scope.size=size
 	var detail:Dictionary=Regions.ISLANDS[Regions.KEYS[island]]
 	var frame:Dictionary=REGION if wide else detail
 	var center:Vector2=frame.center
@@ -175,6 +208,9 @@ func refresh():
 						label+=" · "+g.school.FISH[k]
 						break
 			if i==0 and island>0 and g.sea.state.waypoint==island:label+="  ◇"
+			if island==1 and i==1 and records.opened:
+				label+="   /   "+records.Tag.CODE
+				marked=true
 			if marked and island==0:label+="   /   "+g.school.FISH[target]
 			var p:=project(where)
 			points.append(p)
@@ -193,6 +229,12 @@ func refresh():
 
 func _draw():
 	if course.size()>=2:
+		if records.bearing:
+			var tower:Vector2=Regions.GULL_SITES[1][0]
+			var ray:=Vector2.UP.rotated(deg_to_rad(scope.BEARING))
+			var edge:=tower+ray*((Regions.WATER_BOUNDS.position.y-tower.y)/ray.y)
+			draw_dashed_line(project(tower),project(edge),GOLD,2.5,10.,true)
+			draw_arc(project(tower),9.,0,TAU,32,GOLD,2.,true)
 		for edge in Regions.CHANNELS:
 			draw_dashed_line(course[edge[0]],course[edge[1]],Color("87e5d4be"),2.,7.,true)
 		if g.sea.state.waypoint>=0:
@@ -205,6 +247,8 @@ func _draw():
 	for p in points:
 		draw_circle(p,4.7,INK)
 		draw_circle(p,2.7,MINT)
+	if records.opened and not wide and island==1:
+		draw_arc(points[1],11.,0.,TAU,32,records.ORANGE,2.,true)
 	if g.cursor.visible:
 		var at:=project(g.xy())
 		draw_arc(at,11.,0,TAU,32,GOLD,1.8,true)

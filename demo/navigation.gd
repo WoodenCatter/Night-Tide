@@ -35,8 +35,12 @@ var g
 var rock:=Rock.new()
 var hull:=Node3D.new()
 var wheel:Node3D
+var speed_needle:Node3D
+var hull_needle:Node3D
+var outboard:Node3D
+var propeller:Node3D
 var motor:=AudioStreamPlayer.new()
-var foam:=[]
+var wake:=preload("res://demo/skiff_wake.gd").new()
 var state:Dictionary
 var speed:=0.
 var wreck:=0.
@@ -72,15 +76,12 @@ func setup(game):
 	add_child(hull)
 	add_child(motor)
 	if not g.mute:motor.stream=Skiff.motor_sound()
-	for side in [-1.,1.]:
-		for i in 14:
-			var drop=g.life.orb(self,Vector3.ZERO,Vector3.ONE,"b0f5ef")
-			drop.hide()
-			foam.append(drop)
+	add_child(wake)
 	restore_voyage()
 
 func restore_voyage():
 	sea_clear()
+	rock.set_alignment(g.atlas.scope.initial_offset(g))
 	wreck=0.
 	speed=0.
 	yaw_input=0.
@@ -114,14 +115,35 @@ func rebuild():
 		part.queue_free()
 	hull.visible=state.tier>0
 	if state.tier:
-		wheel=Skiff.build(hull,state.tier==2)
+		var helm:=Skiff.build(hull,state.tier)
+		wheel=helm.get_node("Wheel")
+		speed_needle=helm.get_node("SpeedNeedle")
+		hull_needle=helm.get_node("HullNeedle")
+		outboard=helm.get_node("Stern/Outboard")
+		propeller=outboard.get_node("Propeller")
+		sync_helm()
+	else:
+		wheel=null
+		speed_needle=null
+		hull_needle=null
+		outboard=null
+		propeller=null
 	if not state.afloat:moor()
+
+func sync_helm():
+	if not wheel:return
+	wheel.rotation.z=yaw_input*.98
+	outboard.rotation.y=-yaw_input*.44
+	# Both dials sweep clockwise from the lower left, with zero at rest.
+	speed_needle.rotation.z=deg_to_rad(115.-230.*clampf(absf(speed)/SPEED[state.tier],0.,1.))
+	hull_needle.rotation.z=deg_to_rad(115.-230.*clampf(state.hp/MAX_HP[state.tier],0.,1.))
 
 func moor():
 	state.p=parked(state.port)
 	state.yaw=PI if state.port==0 else 0.
 	speed=0.
 	yaw_input=0.
+	sync_helm()
 	hull.position=Vector3(state.p.x,0,state.p.y)
 	hull.rotation=Vector3(0,state.yaw,0)
 
@@ -218,6 +240,7 @@ func repair():
 		return
 	g.s.patches-=1
 	state.hp=MAX_HP[state.tier]
+	sync_helm()
 	g.changed("船体已修复    ·    余 %d 份套件"%g.s.patches)
 
 func wait_for_dark():
@@ -231,6 +254,7 @@ func wait_for_dark():
 func hit(amount:float):
 	if wreck>0.:return
 	state.hp=maxf(0.,state.hp-amount)
+	sync_helm()
 	danger=.44
 	g.tone(95,.19)
 	if state.hp<=0.:sink()
@@ -243,6 +267,7 @@ func sink():
 	sea_clear()
 	g.note("船体破裂，落水了！" if state.hp<=0. else "毒雾中失去意识…")
 	state.hp=0.
+	sync_helm()
 
 func drift(dt:float):
 	wreck=maxf(0.,wreck-dt)
@@ -292,21 +317,17 @@ func drive(dt:float,throttle:float,steer:float,brake:bool):
 	hull.position=Vector3(state.p.x,.037*sin(g.ticks*2.1),state.p.y)
 	var rocking:=.036 if cheap and offshore else .016
 	hull.rotation=Vector3(rocking*sin(g.ticks*2.5),state.yaw,rocking*cos(g.ticks*1.7)+yaw_input*.012*speed)
-	wheel.rotation.z=yaw_input*.98
+	sync_helm()
+	propeller.rotate_z(speed*dt*13.)
 	position_driver()
-	for j in foam.size():
-		var u:=fposmod(j/14.+g.ticks*.94,1.)
-		var bubble=foam[j]
-		bubble.visible=absf(speed)>.55
-		bubble.position=hull.to_global(Vector3((1.+.43*u)*(-1 if j<14 else 1),.105,1.04+u*speed*.85))
-		bubble.scale=Vector3(.18,.078,.39)*(1.-u)
+	wake.step(dt,state,speed,Skiff.BEAM[state.tier],propeller.global_position,outboard.rotation.y)
 	if state.hp<=0.:sink()
 
 func sea_clear():
 	for f in foes:f.node.queue_free()
 	foes.clear()
 	g.life.combat.marked=null
-	for bubble in foam:bubble.hide()
+	wake.clear()
 
 func spawn_hunter():
 	var f:=Strider.model(self,hull.position-hull.basis.z*12.)
@@ -387,15 +408,18 @@ func step(dt:float):
 
 func hint()->String:
 	if wreck>0.:return ""
+	var repair_hint:=""
+	if state.tier and state.hp<MAX_HP[state.tier] and absf(speed)<=.1 and foes.is_empty():
+		repair_hint="    ·    R  修补" if g.s.patches else "    ·    缺修补套件"
 	if state.afloat:
-		if berth()>=0:return "E   靠岸下船    ·    W   出航    ·    R   修补"
 		if not foes.is_empty():return "左键   射击    ·    命中可打断扑咬" if g.hands.current==2 else "海袭   ·   按 2 取出激光器，瞄准发光的背鳍"
+		if berth()>=0:return "E   下船    ·    W   出航"+repair_hint
 		if exposed() and not g.night():return "外海毒雾    ·    生命 −5 / 秒    ·    尽快驶入近岸"
 		if g.school.show_rod:return g.school.hint()
-		return "W / S   前进与倒车     A / D   转向     空格   刹车     R   修补"
+		return "W / S   进退     A / D   转向     空格   刹车"+repair_hint
 	if g.life.raid>=0.:return "潮鸣期间无法登船   ·   2 取出激光器"
 	if not state.tier:return "南岸泊位    ·    补给站或流浪商人处可购船"
-	if state.hp<=0.:return "残艇    ·    R  使用修补套件"
-	var text:="E   登船    ·    %s    %d / %d    ·    R  修补"%[NAMES[state.tier],ceili(state.hp),MAX_HP[state.tier]]
+	if state.hp<=0.:return "残艇"+repair_hint
+	var text:="E   登船    ·    %s    %d / %d"%[NAMES[state.tier],ceili(state.hp),MAX_HP[state.tier]]+repair_hint
 	if far_island() and not g.night():text+="    ·    F  歇到夜晚"
 	return text

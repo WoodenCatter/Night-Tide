@@ -1,6 +1,7 @@
 extends Node3D
 
 const Parts=preload("res://island/parts.gd")
+const Laser=preload("res://demo/laser_tuning.gd")
 const SPOT:=Vector2(14.,6.)
 const STOCK:=[
 	["聚焦镜","满伤射程  8 → 14 米",28,"focus"],
@@ -25,6 +26,7 @@ func restock(day:int):
 	rng.seed=hash([day,g.s.market_seed,1007])
 	stock.clear()
 	var pool:=[3,4,6,7,8]
+	var consumables:=pool.size()
 	for i in 3:
 		if not g.s.mods[i]:pool.append(i)
 	# Keep the same catalogue for this visit, even after a purchase or a reload.
@@ -33,6 +35,10 @@ func restock(day:int):
 	else:
 		if day==2 or rng.randf()<.62:stock.append(5)
 		var count:=rng.randi_range(4,5)
+		# Reserve one place for an unowned part. Never alter an already
+		# generated visit, including when restoring an older campaign.
+		if pool.size()>consumables:
+			stock.append(pool.pop_at(rng.randi_range(consumables,pool.size()-1)))
 		while stock.size()<count and not pool.is_empty():
 			stock.append(pool.pop_at(rng.randi_range(0,pool.size()-1)))
 		g.s.offers=stock.duplicate()
@@ -123,22 +129,19 @@ func gap(day:int)->int:
 	return 5+posmod(hash([day,g.s.market_seed]),4)
 
 func shop(menu):
-	menu.page("流浪商人","OUTFITTER","随行货箱","炮台用打印枪放置   ·   配件购买后自动装上","下次到访  ·  第 %d 天"%next_day)
+	menu.page("流浪商人","OUTFITTER","随行货箱","","下次到访  ·  第 %d 天"%next_day)
 	if g.sea.state.tier<2:
 		menu.purchase_row("远航艇  ·  抗浪加固  /  耐久 180","boat",g.sea.PRICE[2],"boat",2)
+	var i_next:int=g.s.laser_tier
+	if g.has_laser() and i_next<Laser.PRICES.size():
+		menu.purchase_row(Laser.PARTS[i_next]+"  ·  "+Laser.EFFECTS[i_next],Laser.icon(i_next+1),Laser.PRICES[i_next],"tune",i_next+1)
 	for i in stock:
 		var entry:Array=STOCK[i]
-		var row=menu.row("",entry[3])
-		var label:Label=row.get_child(1)
-		label.text=entry[0]
-		label.size_flags_horizontal=Control.SIZE_FILL
-		label.custom_minimum_size.x=145
-		menu.label(row,entry[1],16,"c0dce0").size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var installed:bool=i<3 and g.s.mods[i]
-		var b=menu.button(row,"已装配" if installed else "购买   %d CR"%entry[2],"outfit",i)
-		b.custom_minimum_size.x=148
-		b.disabled=installed
-		b.add_theme_color_override("font_disabled_color",Color("6be5ca"))
+		var b=menu.purchase_row(entry[0]+"  ·  "+entry[1],entry[3],entry[2],"outfit",i)
+		if i<3 and g.s.mods[i]:
+			b.text="已装配"
+			b.disabled=true
+			b.add_theme_color_override("font_disabled_color",Color("6be5ca"))
 
 func buy(i:int)->String:
 	if not visible or not stock.has(i):return ""

@@ -62,13 +62,15 @@ func run():
 	g.s.market_seed=441
 	g.hands.equip(2,false)
 	var life=g.life
-	for i in 6:
+	for i in 7:
 		var day:=2 if i<2 else 4
 		g.s.mode=0 if i==0 else 1
 		g.s.clock=(day-1)*1440.+1080.
 		g.s.hp=100.
 		g.s.last_tide=day-1
-		g.s.mods=[i==4,i==4,i==4]
+		g.s.mods=[i in [4,6],i in [4,6],i in [4,6]]
+		g.s.laser_tier=4 if i==6 else 0
+		g.hands.mount_mods()
 		g.body.position=g.land.point(Vector2(-6,0),.07)
 		life.combat.scatter.seed=313
 		life.combat.shots=0
@@ -99,7 +101,7 @@ func run():
 		print("STATS scenario ",i," day ",day," peak ",peak," seconds ",snappedf(elapsed,.1)," shots ",life.combat.shots," min HP ",min_hp," defeated ",dead)
 		check(life.raid<0. and life.pending_landings.is_empty(),"encounter ends")
 		if i==5:check(dead and g.s.hp==100.,"defeat clears combat")
-		if i in [0,1,4]:check(not dead,"clear with aimed shots")
+		if i in [0,1,4,6]:check(not dead,"clear with aimed shots")
 		life.clear_shore()
 		await process_frame
 	print("TEST ERRORS ",errors)

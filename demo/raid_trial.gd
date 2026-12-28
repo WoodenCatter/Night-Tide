@@ -133,6 +133,7 @@ func start(g,amount:int,scenario:=-1)->String:
 		"slot":g.hands.current,"state":a.rng.state,"heat":a.combat.heat,"locked":a.combat.locked,
 		"scatter":a.combat.scatter.state,"shots":a.combat.shots,"hurt":a.combat.hurt,"delay":a.delay,"beach":a.from_beach,"debug":a.debug_ai}
 	active=true
+	g.remnants.hide()
 	g.s=g.s.duplicate(true)
 	g.sea.state=g.s.voyage
 	g.s.hp=100.
@@ -222,5 +223,6 @@ func stop(g):
 	a.combat.confirmed=0.
 	saved.clear()
 	active=false
+	g.remnants.show()
 	layout=CURRENT
 	g.note("测试结束    ·    已恢复测试前的进度")

@@ -41,12 +41,19 @@ func refresh(reset:=false):
 		if not s.issued:break
 		if i and s.supply[i]<=0:continue
 		entry(2,i,"bait"+str(i),g.school.BAIT[i],"×"+str(s.supply[i]) if i else "∞",["可以反复使用","适合浅滩与深水区","白天在北侧潮池使用","入夜后在西侧内湾使用","浮游生物的替代饵，吸引回声鱼","制饵机切制，适合轻带诱捕掠食鱼"][i])
-	if s.issued:entry(3,1,"rodplus" if s.rod else "rod","远岸竿" if s.rod else "近岸竿","","轻抛 %d m    /    满蓄力 %d m"%[g.school.TAP_LIMIT,g.school.rod_range()])
-	if g.has_laser():entry(3,2,"laser","激光器","","随渔线打捞上来的旧武器")
+	if s.issued:entry(3,1,Tackle.icon(s),Tackle.label(s),"","轻抛 %d m    /    满蓄力 %d m"%[g.school.TAP_LIMIT,g.school.rod_range()])
+	if g.has_laser():
+		var description:String="随渔线打捞上来的旧武器"
+		if s.laser_tier:description=Laser.EFFECTS[s.laser_tier-1]
+		entry(3,2,Laser.icon(s.laser_tier),"激光器"+(" · "+Laser.PARTS[s.laser_tier-1] if s.laser_tier else ""),"",description)
 	if s.issued:entry(3,3,"print","打印枪","","左键选择建筑，Z 打开目录")
 	entry(3,0,"suit","海岸工作服","","公司配发的防护服")
 	if s.meals:entry(4,4,"meal","口粮","×"+str(s.meals),"饱食 +40")
 	if s.med:entry(4,5,"med","急救包","×"+str(s.med),"生命 +50")
+	var materials=g.remnants
+	for i in materials.NAMES.size():
+		if s.remnants[i]>0:
+			entry(4,6+i,"scale"+str(i),materials.NAMES[i],"×"+str(s.remnants[i]),g.school.FISH[materials.FISH[i]]+" · 涉岸体")
 	for i in s.kit.size():
 		if s.kit[i]:entry(5,i,"kit"+str(i),g.home.NAMES[i],"×"+str(s.kit[i]),["相邻舱体自动吸附","放在舱内，可设置闹钟","最多存放 30 条鱼","照亮附近，无需燃料","烤制原生鱼，恢复饱食","可展示 4 条鱼","用原生鱼制作饵料","按 E 坐下，长按空格等待","摆放木椅时按 X 对齐圆桌","装饰用的海岛植物","自动展示图鉴中的鱼种","舱外自动射击，受损后用套件修补"][i])
 	pick=clampi(pick,0,maxi(0,items.size()-1))
@@ -141,7 +148,18 @@ func use_item():
 			finish()
 			g.hands.equip(it.id,false)
 		4:
-			if it.id==4 and g.s.food>=100.:feedback="已经吃饱了"
+			if it.id>=6:
+				var kind:int=it.id-6
+				if g.remnants.craft(kind):
+					refresh()
+					feedback="已制作%s × %d"%[g.remnants.PRODUCT[kind],g.remnants.YIELD[kind]]
+					for i in items.size():
+						if items[i].key==it.key:
+							pick=i
+							page=pick/24
+							break
+				else:feedback="演练中不可制作"
+			elif it.id==4 and g.s.food>=100.:feedback="已经吃饱了"
 			elif it.id==5 and g.s.hp>=100.:feedback="生命值已满"
 			else:menu.act("eat" if it.id==4 else "med")
 		5:
@@ -210,7 +228,7 @@ func left_side():
 	portrait()
 	var s=g.s
 	var rows:=[["suit","工作服","海岸型"]]
-	if s.issued:rows.append_array([["rodplus" if s.rod else "rod","鱼竿","远岸竿" if s.rod else "近岸竿"],["print","工具","打印枪"]])
+	if s.issued:rows.append_array([[Tackle.icon(s),"鱼竿",Tackle.label(s)],["print","工具","打印枪"]])
 	for j in rows.size():
 		var y:=403+53*j
 		rect(44,y,218,46,ROW)
@@ -331,17 +349,27 @@ func details():
 			title(878,386+32*j,values[j][0],16,SOFT)
 			title(956,386+32*j,values[j][1],18,(RED if g.school.Eco.toxic(f) else GOLD) if j==2 else WHITE,184,HORIZONTAL_ALIGNMENT_RIGHT)
 		var source:String="Day %d   ·   %s"%[f.get("day",1),g.school.BAIT[f.get("bait",0)]]
-		if f.has("port"):source+="   ·   "+g.sea.Regions.PLACE[f.port]
+		if f.has("recovery_tag"):source+="   ·   "+str(f.recovery_tag)
+		elif f.has("port"):source+="   ·   "+g.sea.Regions.PLACE[f.port]
 		title(878,485,source,15,SOFT)
 		btn("lock",Rect2(878,508,126 if not f.locked else 262,44),"解锁" if f.locked else "锁定","hot")
 		if not f.locked:btn("free",Rect2(1014,508,126,44),"确认放生" if confirm else "放生","danger")
 	else:
 		title(878,390,it.desc,16)
+		if it.cat==3 and it.id==1 and Tackle.level(g.s)>0:
+			var tier:=Tackle.level(g.s)
+			title(878,425,"快收线"+("   ·   鱼路与估重" if tier>=2 else ""),16,MINT)
+			if tier>=3:title(878,458,"延长提竿"+("   ·   自动泄力" if tier>=4 else ""),16,MINT)
+		if it.cat==3 and it.id==2 and g.s.laser_tier>1:
+			title(878,425,"  ·  ".join(Laser.PARTS.slice(0,g.s.laser_tier-1)),15,MINT)
 		if it.count!="":title(878,425,"持有    "+it.count,16,SOFT)
 		if feedback!="":title(878,471,feedback,16,GOLD)
 		if it.cat==3 and it.id==0:title(878,533,"已穿戴",17,MINT)
 		else:
 			var action:String=["","","装饵并取出鱼竿","拿在手中","使用一份","预览并放置"][it.cat]
+			if it.cat==4 and it.id>=6:
+				var kind:int=it.id-6
+				action="制作%s × %d"%[g.remnants.PRODUCT[kind],g.remnants.YIELD[kind]]
 			btn("use",Rect2(878,508,262,44),action,"hot")
 
 func _draw():

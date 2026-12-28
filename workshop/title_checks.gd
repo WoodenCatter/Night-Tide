@@ -165,6 +165,15 @@ func run():
 	old.store_var(legacy)
 	old.close()
 	var bad:=FileAccess.open(slots.legacy,FileAccess.WRITE)
+	for ship in [{"tier":9},{"hp":NAN},{"afloat":true,"tier":0},{"p":Vector2(INF,0)},{"yaw":"bad"},{"tier":1,"port":null}]:
+		var broken:=legacy.duplicate()
+		broken.voyage=ship
+		broken.money=0
+		bad.store_var(broken)
+		bad.close()
+		check(Slots.read_file(slots.legacy).is_empty() and Slots.read(slots.legacy).get("money")==87,"invalid voyage uses backup "+str(ship))
+		bad=FileAccess.open(slots.legacy,FileAccess.WRITE)
+	check(Slots.valid_voyage({"tier":1,"hp":70}) and Slots.valid_voyage({}),"old boat defaults accepted")
 	bad.store_string("truncated")
 	bad.close()
 	var row=slots.entries().filter(func(r):return r.path==slots.legacy)[0]
